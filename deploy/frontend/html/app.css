@@ -2381,7 +2381,7 @@ body.teia-full { overflow: hidden; }
 }
 
 /* ==========================================================================
-   Entrar (ADR-018): faixa da marca com largura limitada; o formulário no centro do resto.
+   Entrar (ADR-018): identidade do Forge à esquerda, formulário à direita (layout da referência).
    ========================================================================== */
 body.auth-open .sidebar,
 body.auth-open .topbar { display: none; }
@@ -2390,64 +2390,225 @@ body.auth-open #app { max-width: none; padding: 0; margin: 0; }
 body.auth-open #app > .banner { margin: var(--space-4); }
 
 .auth {
+  /* Cores só desta tela, como na referência: off-white, grafite e o vermelho do Forge. */
+  --a-red: #D40B12;
+  --a-red-dark: #B1070D;
+  --a-bg: #F4F4F5;
+  --a-band: rgba(15, 15, 20, 0.022);
+  --a-water: rgba(15, 15, 20, 0.05);
+  --a-fg: #111214;
+  --a-muted: #5C6066;
+  --a-field: #FFFFFF;
+  --a-border: #D6D7DB;
+  --a-rule: #D9DADD;
+  position: relative;
   display: grid;
-  /* A faixa da marca não cresce com o monitor: em tela larga ela não vira uma parede. */
-  grid-template-columns: clamp(20rem, 34vw, 40rem) minmax(0, 1fr);
+  grid-template-columns: 52% 1px minmax(0, 1fr);
+  align-items: center;
+  min-height: 100vh;
+  overflow: hidden;
+  color: var(--a-fg);
+  background:
+    linear-gradient(135deg, rgba(212, 11, 18, 0.96) 0, rgba(212, 11, 18, 0.5) 5%, rgba(212, 11, 18, 0) 12.5%),
+    linear-gradient(315deg, rgba(212, 11, 18, 0.96) 0, rgba(212, 11, 18, 0.45) 3.5%, rgba(212, 11, 18, 0) 9%),
+    linear-gradient(127deg, transparent 0 15%, var(--a-band) 15% 26%, transparent 26% 66%, var(--a-band) 66% 72%, transparent 72%),
+    var(--a-bg);
+}
+:root[data-theme="dark"] .auth {
+  --a-bg: #131313;
+  --a-band: rgba(255, 255, 255, 0.016);
+  --a-water: rgba(255, 255, 255, 0.045);
+  --a-fg: #FFFFFF;
+  --a-muted: #A4A5AA;
+  --a-field: #1A1A1B;
+  --a-border: #343437;
+  --a-rule: #303033;
+}
+
+.auth-decor { position: absolute; inset: 0; pointer-events: none; }
+.auth-line { position: absolute; display: block; height: auto; }
+.auth-line-tl { top: 0; left: 0; width: min(46vw, 48rem); }
+.auth-line-br { right: 0; bottom: 0; width: min(13vw, 14rem); }
+
+.auth-brand {
+  position: relative;
+  display: grid;
+  place-items: center;
+  align-self: stretch;
   min-height: 100vh;
 }
-.auth-brand {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: var(--space-8);
-  padding: clamp(2rem, 5vw, 4rem);
-  background: var(--wine);
-  color: #fff;
+.auth-watermark {
+  position: absolute;
+  /* Como na referência, marca e fundo ficam um pouco à direita do centro da área. */
+  inset: 0 0 0 9%;
+  margin: auto;
+  width: min(72%, 44rem);
+  aspect-ratio: 80 / 62;
+  color: var(--a-water);
 }
-.auth-mark {
-  font-family: var(--font-brand);
-  font-weight: 700;
-  font-size: clamp(4.5rem, 8vw, 9rem);
-  line-height: 0.9;
-  letter-spacing: -0.03em;
-}
-.auth-amp { color: #F2B8B8; }
-.auth-brand-text { max-width: 24em; font-size: clamp(0.875rem, 0.7rem + 0.3vw, 1.125rem); }
-.auth-brand-text strong { display: block; font-size: 1.4em; letter-spacing: -0.015em; }
-.auth-brand-text p { margin: var(--space-2) 0 0; color: rgba(255, 255, 255, 0.82); line-height: 1.5; }
+.auth-watermark polygon { fill: currentColor; }
+.auth-logo { position: relative; left: 4.5%; display: flex; align-items: center; gap: clamp(1rem, 1.9vw, 2.25rem); }
+.auth-mark { width: clamp(3.5rem, 4.8vw, 6rem); height: auto; filter: drop-shadow(0 6px 10px rgba(120, 0, 0, 0.18)); }
+.auth-mark .fm-a { fill: #E0141A; }
+.auth-mark .fm-b { fill: #A50C11; }
+.auth-word { width: clamp(8.5rem, 11.4vw, 14.5rem); height: auto; color: var(--a-fg); }
 
-.auth-form {
-  align-self: center;
-  justify-self: center;
-  width: 100%;
-  max-width: 27em;
-  padding: var(--space-8) var(--space-6);
-  /* É a única coisa na tela: texto e campos maiores que no resto do painel, e crescem
-     com o monitor (medidas em em) para não ficarem perdidos numa tela muito larga. */
-  font-size: clamp(1rem, 0.75rem + 0.4vw, 1.3rem);
+.auth-divider {
+  width: 1px;
+  height: min(40vh, 22rem);
+  background: linear-gradient(to bottom, transparent, var(--a-red) 22%, var(--a-red) 78%, transparent);
+  opacity: 0.8;
 }
-.auth-form h2 { font-size: 2em; line-height: 1.15; letter-spacing: -0.025em; margin: 0; }
-.auth-lead { margin: var(--space-3) 0 var(--space-4); color: var(--muted); line-height: 1.5; }
-.auth-form .banner { margin: var(--space-4) 0 0; }
-.auth-form .field { margin-top: var(--space-5); }
-.auth-form label { font-size: 0.875em; }
-.auth-form input { width: 100%; height: 3em; padding: 0 1em; font-size: 1em; }
-.auth-form button.primary { width: 100%; height: 3em; margin-top: var(--space-6); font-size: 1em; }
-.auth-foot { margin: var(--space-5) 0 0; color: var(--muted); font-size: 0.875em; line-height: 1.5; }
+
+.auth-panel { position: relative; padding: 2rem clamp(1.5rem, 5.8vw, 8rem); }
+.auth-form {
+  width: min(100%, clamp(360px, 24.3vw, 430px));
+  font-size: clamp(15px, 0.9vw, 17px);
+}
+.auth-lead { margin: 0 0 1.35em; font-size: 1.15em; font-weight: 500; color: var(--a-fg); }
+.auth-form .banner { margin: 0 0 1em; font-size: 0.9em; }
+
+.auth-field { position: relative; margin-top: 0.8em; color: var(--a-muted); }
+.auth-field > .auth-icon { position: absolute; left: 1.05em; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.auth-icon { width: 1.3em; height: 1.3em; flex-shrink: 0; }
+.auth-form input.auth-input {
+  width: 100%;
+  height: 3em;
+  min-height: 0;
+  padding: 0 1em 0 3.4em;
+  font-size: 1em;
+  color: var(--a-fg);
+  background: var(--a-field);
+  border: 1px solid var(--a-border);
+  border-radius: 6px;
+  box-shadow: none;
+}
+.auth-form input.auth-input-toggle { padding-right: 3.4em; }
+.auth-form input.auth-input::placeholder { color: var(--a-muted); opacity: 1; }
+.auth-form input.auth-input:hover { border-color: var(--a-muted); }
+.auth-form input.auth-input:focus {
+  outline: none;
+  border-color: var(--a-red);
+  box-shadow: 0 0 0 3px rgba(212, 11, 18, 0.18);
+}
+.auth-toggle {
+  position: absolute;
+  right: 0.35em;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 2.5em;
+  height: 2.5em;
+  min-height: 0;
+  padding: 0;
+  font-size: 1em;
+  color: var(--a-muted);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.auth-toggle:hover { color: var(--a-fg); background: none; }
+.auth-toggle:focus-visible, .auth-help:focus-visible { outline: 2px solid var(--a-red); outline-offset: 2px; }
+
+.auth-submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7em;
+  width: 100%;
+  height: 2.9em;
+  min-height: 0;
+  margin-top: 1.1em;
+  padding: 0 1em;
+  font-size: 1em;
+  font-weight: 600;
+  color: #FFFFFF;
+  background: linear-gradient(90deg, var(--a-red-dark), var(--a-red));
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+.auth-submit:hover { filter: brightness(1.08); color: #FFFFFF; }
+.auth-submit:focus-visible { outline: 2px solid var(--a-fg); outline-offset: 2px; }
+.auth-submit:disabled { cursor: progress; filter: saturate(0.75) brightness(0.92); }
+.auth-spinner {
+  width: 1.05em;
+  height: 1.05em;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #FFFFFF;
+  border-radius: 50%;
+  animation: auth-spin 0.8s linear infinite;
+}
+
+.auth-or { display: flex; align-items: center; gap: 1em; margin: 1.6em 0 1.1em; color: var(--a-muted); font-size: 0.9em; }
+.auth-or::before, .auth-or::after { content: ""; flex: 1; height: 1px; background: var(--a-rule); }
+.auth-help {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  min-height: 0;
+  margin: 0 auto;
+  padding: 0.35em 0.6em;
+  font-size: 1em;
+  color: var(--a-muted);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.auth-help:hover { color: var(--a-fg); background: none; }
+.auth-help-text { margin: 0.8em 0 0; text-align: center; font-size: 0.93em; line-height: 1.5; color: var(--a-muted); }
+
+/* Entrada única ao abrir a tela; depois, só o fundo se move, devagar. */
+@keyframes auth-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes auth-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes auth-draw { from { stroke-dashoffset: 1100; } to { stroke-dashoffset: 0; } }
+@keyframes auth-drift { from { transform: translate(-6px, 4px); } to { transform: translate(6px, -4px); } }
+@keyframes auth-spin { to { transform: rotate(360deg); } }
+.auth-watermark { animation: auth-drift 40s ease-in-out infinite alternate; }
+.auth-intro .auth-logo { animation: auth-fade 0.8s ease both; }
+.auth-intro .auth-form { animation: auth-rise 0.6s 0.12s ease both; }
+.auth-intro .auth-divider { animation: auth-fade 1s 0.2s ease both; }
+.auth-intro .auth-line polyline { stroke-dasharray: 1100; animation: auth-draw 1.8s 0.1s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .auth-watermark, .auth-intro .auth-logo, .auth-intro .auth-form, .auth-intro .auth-divider,
+  .auth-intro .auth-line polyline { animation: none; }
+  .auth-spinner { animation-duration: 2.4s; }
+}
+
+/* Tela estreita: a identidade vira uma faixa curta em cima e o formulário fica no centro. */
+@media (max-width: 900px) {
+  .auth {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    background:
+      linear-gradient(135deg, rgba(212, 11, 18, 0.96) 0, rgba(212, 11, 18, 0.45) 4%, rgba(212, 11, 18, 0) 11%),
+      linear-gradient(315deg, rgba(212, 11, 18, 0.9) 0, rgba(212, 11, 18, 0) 6%),
+      var(--a-bg);
+  }
+  .auth-brand { min-height: clamp(11rem, 30vh, 17rem); }
+  .auth-watermark { inset: 0; width: min(62%, 20rem); }
+  .auth-logo { left: 0; }
+  .auth-mark { width: 3.25rem; }
+  .auth-word { width: 8rem; }
+  .auth-divider, .auth-line-br { display: none; }
+  .auth-line-tl { width: 78vw; }
+  .auth-panel { display: grid; justify-items: center; padding: 0.5rem 1.25rem 3rem; }
+  .auth-form { width: min(100%, 430px); font-size: 16px; }
+  .auth-form input.auth-input { height: 3.1em; }
+  .auth-submit { height: 3.1em; }
+}
 
 .gate-card { max-width: 26rem; margin: 6vh auto 0; padding: var(--space-8); }
 .gate-card h2 { font-size: var(--text-xl); letter-spacing: -0.015em; }
 .gate-card .actions { margin-top: var(--space-5); }
 .setting-form { padding: var(--space-2) 0 var(--space-4); border-top: 1px solid var(--border); max-width: 24rem; }
 .setting-form .actions { margin-top: var(--space-4); }
-
-@media (max-width: 760px) {
-  .auth { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .auth-brand { flex-direction: row; align-items: flex-end; padding: var(--space-6) var(--space-5); gap: var(--space-4); }
-  .auth-mark { font-size: 3.25rem; }
-  .auth-brand-text p { display: none; }
-  .auth-form { align-self: start; padding: var(--space-8) var(--space-5); }
-}
 
 /* ==========================================================================
    Chamados, tarefas que abrem e fecham, usuários e orquestração de setores

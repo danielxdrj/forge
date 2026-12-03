@@ -74,18 +74,129 @@
     }
 
     // --- Entrar -----------------------------------------------------------------------------
+    // Layout da referência aprovada: identidade do Forge à esquerda, formulário à direita.
+    var SVG_NS = "http://www.w3.org/2000/svg";
+
+    function svg(tag, attrs, children) {
+      var node = document.createElementNS(SVG_NS, tag);
+      Object.keys(attrs || {}).forEach(function (key) { node.setAttribute(key, String(attrs[key])); });
+      (children || []).forEach(function (child) { node.appendChild(child); });
+      return node;
+    }
+
+    var EYE = "M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z";
+    var AUTH_ICONS = {
+      mail: [["rect", { x: 3, y: 5, width: 18, height: 14, rx: 2 }], ["path", { d: "M3.5 7.5l8.5 6 8.5-6" }]],
+      lock: [
+        ["rect", { x: 5, y: 11, width: 14, height: 9.5, rx: 2 }], ["path", { d: "M8 11V8a4 4 0 0 1 8 0v3" }],
+        ["path", { d: "M12 15v2" }],
+      ],
+      eye: [["path", { d: EYE }], ["circle", { cx: 12, cy: 12, r: 2.8 }]],
+      eyeOff: [["path", { d: EYE }], ["circle", { cx: 12, cy: 12, r: 2.8 }], ["path", { d: "M4 4l16 16" }]],
+      login: [
+        ["path", { d: "M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" }], ["path", { d: "M4 12h11M11 8l4 4-4 4" }],
+      ],
+      help: [
+        ["circle", { cx: 12, cy: 12, r: 9 }],
+        ["path", { d: "M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2 1-1.2 1.8" }], ["path", { d: "M12 16.7v.1" }],
+      ],
+    };
+
+    function authIcon(name) {
+      return svg("svg", {
+        class: "auth-icon", viewBox: "0 0 24 24", width: 20, height: 20, fill: "none", stroke: "currentColor",
+        "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
+      }, (AUTH_ICONS[name] || []).map(function (shape) { return svg(shape[0], shape[1]); }));
+    }
+
+    // Símbolo do Forge: um F angular em duas faixas. A mesma forma, grande e apagada, é o fundo.
+    function forgeMark(cls) {
+      return svg("svg", { class: cls, viewBox: "0 0 80 62", "aria-hidden": "true" }, [
+        svg("polygon", { class: "fm-a", points: "0,16 16,0 80,0 68,16 24,16 16,24 16,46 0,62" }),
+        svg("polygon", { class: "fm-b", points: "16,38 28,26 62,26 50,42 34,42 16,60" }),
+      ]);
+    }
+
+    // Letras de traço reto, largas e espaçadas, como na marca.
+    function forgeWord() {
+      var letters = [
+        "M0,28 V0 H22 M0,13 H17",
+        "M5,0 H19 Q24,0 24,5 V23 Q24,28 19,28 H5 Q0,28 0,23 V5 Q0,0 5,0 Z",
+        "M0,28 V0 H19 Q24,0 24,5 V9 Q24,14 19,14 H0 M14,14 L24,28",
+        "M24,6 V5 Q24,0 19,0 H5 Q0,0 0,5 V23 Q0,28 5,28 H19 Q24,28 24,23 V15 H13",
+        "M22,0 H0 V28 H22 M0,14 H17",
+      ];
+      return svg("svg", {
+        class: "auth-word", viewBox: "-3 -3 238 34", fill: "none", stroke: "currentColor",
+        "stroke-width": 5, "stroke-linejoin": "miter", "aria-hidden": "true",
+      }, letters.map(function (d, i) {
+        return svg("path", { d: d, transform: "translate(" + (i * 52) + ",0)" });
+      }));
+    }
+
+    function authDecor() {
+      var fade = svg("linearGradient", {
+        id: "auth-line-fade", gradientUnits: "userSpaceOnUse", x1: 0, y1: 0, x2: 760, y2: 0,
+      }, [
+        svg("stop", { offset: 0, "stop-color": "#D40B12" }),
+        svg("stop", { offset: 0.55, "stop-color": "#D40B12", "stop-opacity": 0.9 }),
+        svg("stop", { offset: 1, "stop-color": "#D40B12", "stop-opacity": 0 }),
+      ]);
+      return el("div", { class: "auth-decor", "aria-hidden": "true" }, [
+        svg("svg", { class: "auth-line auth-line-tl", viewBox: "0 0 760 220", fill: "none" }, [
+          svg("defs", null, [fade]),
+          svg("polyline", {
+            points: "0,212 95,118 245,118 340,33 760,33", stroke: "url(#auth-line-fade)", "stroke-width": 1.5,
+          }),
+        ]),
+        svg("svg", { class: "auth-line auth-line-br", viewBox: "0 0 220 300", fill: "none" }, [
+          svg("polyline", { points: "220,70 50,300", stroke: "#D40B12", "stroke-width": 1.5 }),
+        ]),
+      ]);
+    }
+
     function renderLogin(root) {
+      var intro = !st.login.shown;
+      st.login.shown = true;
       var email = el("input", {
-        type: "email", name: "email", autocomplete: "username", required: true,
-        placeholder: "voce@ferreiraeborzone.com.br", value: st.login.email,
+        type: "email", name: "email", class: "auth-input", autocomplete: "username", required: true,
+        placeholder: "E-mail corporativo", "aria-label": "E-mail corporativo", value: st.login.email,
       });
-      var password = el("input", { type: "password", name: "password", autocomplete: "current-password", required: true });
+      var password = el("input", {
+        type: "password", name: "password", class: "auth-input auth-input-toggle", autocomplete: "current-password",
+        required: true, placeholder: "Senha", "aria-label": "Senha",
+      });
+      // Mostrar/ocultar troca só o tipo do campo: a senha digitada não se perde.
+      var toggle = el("button", {
+        type: "button", class: "auth-toggle", "aria-label": "Mostrar senha", "aria-pressed": "false",
+        onClick: function () {
+          var show = password.type === "password";
+          password.type = show ? "text" : "password";
+          toggle.setAttribute("aria-label", show ? "Ocultar senha" : "Mostrar senha");
+          toggle.setAttribute("aria-pressed", show ? "true" : "false");
+          toggle.replaceChildren(authIcon(show ? "eye" : "eyeOff"));
+        },
+      }, [authIcon("eyeOff")]);
       var submit = el("button", {
-        type: "submit", class: "primary", text: st.login.busy ? "Entrando…" : "Entrar",
-        disabled: st.login.busy ? "disabled" : null,
+        type: "submit", class: "auth-submit" + (st.login.busy ? " is-busy" : ""),
+        disabled: st.login.busy ? "disabled" : null, "aria-busy": st.login.busy ? "true" : null,
+      }, [
+        st.login.busy ? el("span", { class: "auth-spinner", "aria-hidden": "true" }) : authIcon("login"),
+        el("span", { text: st.login.busy ? "Entrando…" : "Entrar" }),
+      ]);
+      var helpText = el("p", {
+        class: "auth-help-text", id: "auth-help-text", hidden: true,
+        text: "Esqueceu a senha? Peça uma nova ao Desenvolvimento.",
       });
+      var help = el("button", {
+        type: "button", class: "auth-help", "aria-expanded": "false", "aria-controls": "auth-help-text",
+        onClick: function () {
+          helpText.hidden = !helpText.hidden;
+          help.setAttribute("aria-expanded", helpText.hidden ? "false" : "true");
+        },
+      }, [authIcon("help"), el("span", { text: "Precisa de ajuda?" })]);
       var form = el("form", {
-        class: "auth-form", novalidate: true,
+        class: "auth-form", novalidate: true, "aria-label": "Entrar",
         onSubmit: async function (ev) {
           ev.preventDefault();
           if (st.login.busy) {
@@ -102,36 +213,41 @@
           if (!res.ok) {
             st.login.error = message(res.data.error);
             ui.render();
-            var again = document.querySelector(".auth-form input[type=password]");
+            var again = document.querySelector(".auth-form input[name=password]");
             if (again) {
               again.focus();
             }
             return;
           }
           st.login.email = "";
+          st.login.shown = false;
           await ui.afterLogin();
         },
       }, [
-        el("h2", { text: "Entrar" }),
-        el("p", { class: "auth-lead", text: "Use o e-mail e a senha que o Desenvolvimento criou para você." }),
+        el("p", { class: "auth-lead", text: "Acesse o Forge para continuar." }),
         errorLine(st.login.error),
-        field("E-mail", email),
-        field("Senha", password),
+        el("div", { class: "auth-field" }, [authIcon("mail"), email]),
+        el("div", { class: "auth-field" }, [authIcon("lock"), password, toggle]),
         submit,
-        el("p", { class: "auth-foot", text: "Esqueceu a senha? Peça uma nova ao Desenvolvimento." }),
+        el("div", { class: "auth-or", "aria-hidden": "true" }, [el("span", { text: "ou" })]),
+        help,
+        helpText,
       ]);
-      root.appendChild(el("div", { class: "auth" }, [
+      var screen = el("div", { class: "auth" + (intro ? " auth-intro" : "") }, [
+        authDecor(),
         el("aside", { class: "auth-brand" }, [
-          el("span", { class: "auth-mark", "aria-hidden": "true" }, [
-            document.createTextNode("F"), el("span", { class: "auth-amp", text: "&" }), document.createTextNode("B"),
-          ]),
-          el("div", { class: "auth-brand-text" }, [
-            el("strong", { text: "Forge" }),
-            el("p", { text: "Chamados, automações e tarefas de cada setor da Ferreira & Borzone, num só lugar." }),
-          ]),
+          forgeMark("auth-watermark"),
+          el("div", { class: "auth-logo", role: "img", "aria-label": "Forge" }, [forgeMark("auth-mark"), forgeWord()]),
         ]),
-        form,
-      ]));
+        el("div", { class: "auth-divider", "aria-hidden": "true" }),
+        el("div", { class: "auth-panel" }, [form]),
+      ]);
+      root.appendChild(screen);
+      if (intro) {
+        // A entrada dura menos de 2 s; tirar a classe garante a tela visível mesmo se a
+        // animação não rodar (aba em segundo plano, por exemplo).
+        window.setTimeout(function () { screen.classList.remove("auth-intro"); }, 2200);
+      }
       if (!st.login.busy) {
         (st.login.email ? password : email).focus();
       }
