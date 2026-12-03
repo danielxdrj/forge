@@ -26,7 +26,7 @@ Até aqui o ator era texto livre. `TaskService`, `ProjectService` e a aprovaçã
 ## Fronteira de segurança (o que isto NÃO protege)
 
 - Quem controla o processo, o banco ou o sistema operacional pode contornar tudo isto: pode chamar as funções do store com código próprio, escrever no banco como o papel escritor ou importar módulos internos. A biblioteca não é cofre contra o próprio operador local; a fronteira real é o papel do banco, o sistema operacional e a separação de processos, a ser decidida.
-- O papel escritor do Postgres não tem UPDATE nem DELETE nas tabelas novas (`postgres_roles.sql`, testado). Quem tem o papel dono do banco ainda pode alterar tabelas; isso é controle de administração, fora do Core.
+- O papel escritor do Postgres não tem UPDATE nem DELETE nas tabelas novas (`postgres_roles.sql`, testado). Exceção de 2026-12-03: `task_links`, que entrou no mesmo GRANT, ganhou DELETE para a exclusão de issue (ver ADR-017, D9); as tabelas de identidade, papel e sessão continuam sem. Quem tem o papel dono do banco ainda pode alterar tabelas; isso é controle de administração, fora do Core.
 - Agentes reais e privilegiados continuam bloqueados (ADR-011, ADR-013). Esta decisão não libera nenhum agente: a autenticação de aprovador não executa agente sozinha.
 
 ## Consequências

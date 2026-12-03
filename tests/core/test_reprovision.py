@@ -143,14 +143,37 @@ def test_reprovision_preserves_other_roles_grants(pg_env):
         conn.commit()
 
 
-def test_grants_script_never_revokes_or_grants_delete_truncate():
-    from forge_core.storage.provisioning.reprovision import SCRIPT
+def test_grants_script_never_revokes_and_deletes_only_where_allowed():
+    from forge_core.storage.provisioning.reprovision import (
+        APPEND_ONLY,
+        SCRIPT,
+        WRITER_MAY_DELETE,
+    )
 
-    text = SCRIPT.read_text(encoding="utf-8").upper()
-    assert "REVOKE" not in text
+    assert not WRITER_MAY_DELETE & set(APPEND_ONLY)
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "REVOKE" not in text.upper()
+    seen = set()
     for line in text.splitlines():
-        if line.startswith("GRANT"):
-            assert "DELETE" not in line and "TRUNCATE" not in line
+        if not line.upper().startswith("GRANT"):
+            continue
+        privileges, _, rest = line.partition(" ON ")
+        assert "TRUNCATE" not in privileges.upper()
+        if "DELETE" not in privileges.upper():
+            continue
+        tables = {t.strip() for t in rest.split(" TO ")[0].split(",")}
+        assert tables <= WRITER_MAY_DELETE, tables - WRITER_MAY_DELETE
+        seen |= tables
+    assert seen == WRITER_MAY_DELETE
+
+
+def test_writer_deletes_only_issue_tables_beyond_crud(pg_env):
+    writer, owner_repo, _ = pg_env
+    reprovision(_owner(owner_repo), _role(writer))
+    for table in ("drafts", "task_links", "completed_issues"):
+        assert _has(writer, table, "DELETE") and not _has(writer, table, "TRUNCATE")
+    for table in ("tasks", "audit_log", "tickets", "local_credentials"):
+        assert not _has(writer, table, "DELETE")
 
 
 def test_writer_can_use_agents_catalog_tables(pg_env):
