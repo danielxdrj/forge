@@ -2510,7 +2510,25 @@ body.auth-open #app > .banner { margin: var(--space-4); }
   cursor: pointer;
 }
 .auth-toggle:hover { color: var(--a-fg); background: none; }
-.auth-toggle:focus-visible, .auth-help:focus-visible { outline: 2px solid var(--a-red); outline-offset: 2px; }
+.auth-theme {
+  position: absolute;
+  top: clamp(0.9rem, 2.2vh, 1.6rem);
+  right: clamp(0.9rem, 1.6vw, 1.8rem);
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-height: 0;
+  padding: 0;
+  color: var(--a-muted);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.auth-theme:hover { color: var(--a-fg); background: none; }
+.auth-theme:focus-visible, .auth-toggle:focus-visible, .auth-help:focus-visible { outline: 2px solid var(--a-red); outline-offset: 2px; }
 
 .auth-submit {
   display: flex;

@@ -96,6 +96,11 @@
       login: [
         ["path", { d: "M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" }], ["path", { d: "M4 12h11M11 8l4 4-4 4" }],
       ],
+      moon: [["path", { d: "M20 14.2A8 8 0 0 1 9.8 4a8 8 0 1 0 10.2 10.2z" }]],
+      sun: [
+        ["circle", { cx: 12, cy: 12, r: 4 }],
+        ["path", { d: "M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" }],
+      ],
       help: [
         ["circle", { cx: 12, cy: 12, r: 9 }],
         ["path", { d: "M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2 1-1.2 1.8" }], ["path", { d: "M12 16.7v.1" }],
@@ -233,6 +238,25 @@
         help,
         helpText,
       ]);
+      // Tema: mesma preferência de Configurações › Tema (theme.js), trocada sem redesenhar a tela.
+      var themeBtn = el("button", {
+        type: "button", class: "auth-theme",
+        onClick: function () {
+          var dark = document.documentElement.getAttribute("data-theme") === "dark";
+          if (window.ForgeTheme) {
+            window.ForgeTheme.set(dark ? "light" : "dark");
+          }
+          paintTheme();
+        },
+      });
+      function paintTheme() {
+        var dark = document.documentElement.getAttribute("data-theme") === "dark";
+        var label = dark ? "Usar tema claro" : "Usar tema escuro";
+        themeBtn.setAttribute("aria-label", label);
+        themeBtn.setAttribute("title", label);
+        themeBtn.replaceChildren(authIcon(dark ? "sun" : "moon"));
+      }
+      paintTheme();
       var screen = el("div", { class: "auth" + (intro ? " auth-intro" : "") }, [
         authDecor(),
         el("aside", { class: "auth-brand" }, [
@@ -241,6 +265,7 @@
         ]),
         el("div", { class: "auth-divider", "aria-hidden": "true" }),
         el("div", { class: "auth-panel" }, [form]),
+        themeBtn,
       ]);
       root.appendChild(screen);
       if (intro) {
