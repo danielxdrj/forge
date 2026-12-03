@@ -567,6 +567,7 @@ convida e define setores, e os testes cobrem força bruta, token reutilizado e r
 | 2026-12-03 | Chamado para o Desenvolvimento só vira issue quando o dev clica em "Criar issue", no repositório do sistema escolhido (FEB, COB ou Gestão), e entra no Project 13. Chamado para o TI fica só no Forge. |
 | 2026-12-03 | A conexão com o GitHub fica em Configurações › GitHub, só para Desenvolvimento. |
 | 2026-12-03 | O Desenvolvimento não tem restrição nos chamados: abre para qualquer setor e, sendo master, abre em nome de qualquer setor (a autoria registrada continua sendo a dele). O setor que recebe muda a situação do chamado. |
+| 2026-12-03 | O papel da aplicação no Postgres ganha DELETE em `drafts`, `task_links` e `completed_issues`, só para a exclusão de issue (owner, com confirmação). Sem isso o "Excluir issue" falhava no Postgres. Tabelas append-only e as demais continuam sem DELETE. |
 | 2026-11-19 | Investigação com dados do banco: o SELECT é executado em modo somente leitura; o UPDATE sai só depois da prova, como pacote de texto (conferência, contagem, UPDATE e reversão), e nunca é executado pelo Forge. |
 
 ## 11. Relação com outros documentos
