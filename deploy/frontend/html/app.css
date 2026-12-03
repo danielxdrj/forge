@@ -598,7 +598,7 @@ input, select, textarea, button {
   color: var(--fg);
 }
 
-input[type="text"], input[type="password"], input[type="search"], input[type="time"], input:not([type]), select, textarea {
+input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="time"], input:not([type]), select, textarea {
   width: 100%;
   min-height: var(--control-h);
   padding: 0.4375rem 0.75rem;
@@ -2381,7 +2381,7 @@ body.teia-full { overflow: hidden; }
 }
 
 /* ==========================================================================
-   Entrar (ADR-018): a marca ocupa metade da tela; o formulário, a outra.
+   Entrar (ADR-018): faixa da marca com largura limitada; o formulário no centro do resto.
    ========================================================================== */
 body.auth-open .sidebar,
 body.auth-open .topbar { display: none; }
@@ -2391,7 +2391,8 @@ body.auth-open #app > .banner { margin: var(--space-4); }
 
 .auth {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  /* A faixa da marca não cresce com o monitor: em tela larga ela não vira uma parede. */
+  grid-template-columns: clamp(20rem, 34vw, 40rem) minmax(0, 1fr);
   min-height: 100vh;
 }
 .auth-brand {
@@ -2406,28 +2407,33 @@ body.auth-open #app > .banner { margin: var(--space-4); }
 .auth-mark {
   font-family: var(--font-brand);
   font-weight: 700;
-  font-size: clamp(4.5rem, 11vw, 9rem);
+  font-size: clamp(4.5rem, 8vw, 9rem);
   line-height: 0.9;
   letter-spacing: -0.03em;
 }
 .auth-amp { color: #F2B8B8; }
-.auth-brand-text { max-width: 22rem; }
-.auth-brand-text strong { display: block; font-size: var(--text-xl); letter-spacing: -0.015em; }
+.auth-brand-text { max-width: 24em; font-size: clamp(0.875rem, 0.7rem + 0.3vw, 1.125rem); }
+.auth-brand-text strong { display: block; font-size: 1.4em; letter-spacing: -0.015em; }
 .auth-brand-text p { margin: var(--space-2) 0 0; color: rgba(255, 255, 255, 0.82); line-height: 1.5; }
 
 .auth-form {
   align-self: center;
   justify-self: center;
   width: 100%;
-  max-width: 23rem;
+  max-width: 27em;
   padding: var(--space-8) var(--space-6);
+  /* É a única coisa na tela: texto e campos maiores que no resto do painel, e crescem
+     com o monitor (medidas em em) para não ficarem perdidos numa tela muito larga. */
+  font-size: clamp(1rem, 0.75rem + 0.4vw, 1.3rem);
 }
-.auth-form h2 { font-size: var(--text-2xl); letter-spacing: -0.02em; margin: 0; }
-.auth-lead { margin: var(--space-2) 0 var(--space-2); color: var(--muted); }
+.auth-form h2 { font-size: 2em; line-height: 1.15; letter-spacing: -0.025em; margin: 0; }
+.auth-lead { margin: var(--space-3) 0 var(--space-4); color: var(--muted); line-height: 1.5; }
 .auth-form .banner { margin: var(--space-4) 0 0; }
-.auth-form input { height: 2.5rem; }
-.auth-form button.primary { width: 100%; height: 2.5rem; margin-top: var(--space-6); }
-.auth-foot { margin: var(--space-5) 0 0; color: var(--muted); font-size: var(--text-sm); }
+.auth-form .field { margin-top: var(--space-5); }
+.auth-form label { font-size: 0.875em; }
+.auth-form input { width: 100%; height: 3em; padding: 0 1em; font-size: 1em; }
+.auth-form button.primary { width: 100%; height: 3em; margin-top: var(--space-6); font-size: 1em; }
+.auth-foot { margin: var(--space-5) 0 0; color: var(--muted); font-size: 0.875em; line-height: 1.5; }
 
 .gate-card { max-width: 26rem; margin: 6vh auto 0; padding: var(--space-8); }
 .gate-card h2 { font-size: var(--text-xl); letter-spacing: -0.015em; }
