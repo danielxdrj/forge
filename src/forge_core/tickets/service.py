@@ -4,7 +4,7 @@
 - Destino `desenvolvimento`: quem abre escolhe o sistema; o dev recebe e clica em "Criar issue".
   Só então a issue nasce no repositório daquele sistema e entra no backlog (Project 13).
   Nada é escrito no GitHub sem esse clique (AGENTS.md).
-- Quem pode abrir para quem: Desenvolvimento abre só para o TI; TI abre para o Desenvolvimento;
+- Quem pode abrir para quem: Desenvolvimento abre para qualquer setor; TI abre para o Desenvolvimento;
   os demais setores abrem para os dois.
 - Só o setor de destino (ou o master) muda o status.
 """
@@ -14,7 +14,7 @@ import os
 import tempfile
 from datetime import UTC, datetime
 
-from ..areas.catalog import planned_for, sector_label
+from ..areas.catalog import SECTORS, planned_for, sector_label
 from ..auth.store import AuthStore
 from ..draft.template import ASSIGNEE
 from ..errors import AuthorizationError, DraftError, ForgeError
@@ -55,7 +55,8 @@ def _now() -> str:
 
 def targets_for(sector: str | None) -> tuple[str, ...]:
     if sector == "desenvolvimento":
-        return ("ti",)
+        # O Desenvolvimento fala com qualquer setor.
+        return tuple(sid for sid, _label in SECTORS if sid != "desenvolvimento")
     if sector == "ti":
         return ("desenvolvimento",)
     return TARGETS if sector else ()
@@ -100,10 +101,18 @@ class TicketService:
         names += [agent.name for agent in planned_for(sector) if agent.name not in names]
         return names + [OTHER_ITEM]
 
-    def options(self, viewer: Viewer) -> dict:
-        sector = viewer.sector or ""
+    def _origin(self, viewer: Viewer, sector: str | None) -> str | None:
+        """Setor em nome de quem o chamado é aberto: o da pessoa, ou outro se ela for master."""
+        if not sector or sector == viewer.sector:
+            return viewer.sector
+        if not viewer.master or sector not in dict(SECTORS):
+            raise AuthorizationError("forbidden")
+        return sector
+
+    def options(self, viewer: Viewer, sector: str | None = None) -> dict:
+        sector = self._origin(viewer, sector) or ""
         return {
-            "targets": [{"id": t, "label": sector_label(t)} for t in targets_for(viewer.sector)],
+            "targets": [{"id": t, "label": sector_label(t)} for t in targets_for(sector or None)],
             "systems": [{"id": key, "label": label} for key, (label, _repo) in SYSTEMS.items()],
             "items": self._items_for(sector) if sector else [OTHER_ITEM],
             "statuses": list(STATUSES),
@@ -129,11 +138,9 @@ class TicketService:
         sent = self._repo.fetch(
             f"SELECT {COLUMNS} FROM tickets WHERE origin_sector = ? ORDER BY id DESC LIMIT 200", (sector,),
         )
-        received = []
-        if sector in TARGETS:
-            received = self._repo.fetch(
-                f"SELECT {COLUMNS} FROM tickets WHERE target = ? ORDER BY id DESC LIMIT 300", (sector,),
-            )
+        received = self._repo.fetch(
+            f"SELECT {COLUMNS} FROM tickets WHERE target = ? ORDER BY id DESC LIMIT 300", (sector,),
+        )
         received_views = [_view(row) for row in received]
         counts = {status: 0 for status in STATUSES}
         for item in received_views:
@@ -144,9 +151,10 @@ class TicketService:
             "sent": [_view(row) for row in sent],
             "received": received_views,
             "counts": counts,
-            "can_handle": sector in TARGETS and self._can_handle(viewer, sector),
-            "can_open": sector == viewer.sector,
-            "options": self.options(viewer),
+            "can_handle": self._can_handle(viewer, sector),
+            "can_open": sector == viewer.sector or viewer.master,
+            "on_behalf": sector != viewer.sector,
+            "options": self.options(viewer, sector),
         }
 
     def _load(self, ticket_id: int) -> dict:
@@ -160,10 +168,12 @@ class TicketService:
     def create(self, viewer: Viewer, payload: dict) -> dict:
         if not isinstance(payload, dict):
             raise TicketError("invalid_json")
-        if not viewer.sector:
+        # O master pode abrir em nome de outro setor; a autoria continua sendo a dele.
+        origin = self._origin(viewer, str(payload.get("origin") or "").strip() or None)
+        if not origin:
             raise AuthorizationError("forbidden")
         target = str(payload.get("target") or "").strip()
-        if target not in targets_for(viewer.sector):
+        if target not in targets_for(origin):
             raise TicketError("invalid_target")
         system = str(payload.get("system") or "").strip()
         if target == "desenvolvimento":
@@ -184,13 +194,13 @@ class TicketService:
                 "INSERT INTO tickets (origin_sector, target, system, item, title, description, status, "
                 "created_by, created_by_login, created_at, updated_at, updated_by) "
                 "VALUES (?, ?, ?, ?, ?, ?, 'aberto', ?, ?, ?, ?, ?) RETURNING id",
-                (viewer.sector, target, system, item, redact(title), redact(description),
+                (origin, target, system, item, redact(title), redact(description),
                  viewer.identity_id, viewer.principal.login, ts, ts, viewer.identity_id),
             ).fetchone()
             ticket_id = row[0]
             tx.audit(
                 viewer.identity_id, "ticket.create", f"ticket:{ticket_id}",
-                f"ok: origin={viewer.sector} target={target} system={system or '-'}",
+                f"ok: origin={origin} target={target} system={system or '-'}",
             )
         return self._load(ticket_id)
 

@@ -413,7 +413,8 @@ para argon2id, `argon2-cffi`.
 **Chamados e setor de TI** (entregues junto, em 03/12/2026)
 - [x] Setor TI (migration `0025`), com as abas e os agentes planejados no catálogo.
 - [x] Chamados entre setores (`tickets/service.py`): cada setor abre para o TI e para o
-  Desenvolvimento; o Desenvolvimento abre só para o TI; o TI abre para o Desenvolvimento.
+  Desenvolvimento; o Desenvolvimento abre para qualquer setor (migration `0026`); o TI abre para
+  o Desenvolvimento. O master também abre em nome do setor que estiver olhando.
 - [x] Chamado para o Desenvolvimento: quem abre escolhe o sistema (FEB, COB ou Gestão). O dev
   recebe na fila e clica em **Criar issue**; só então a issue nasce no repositório daquele
   sistema e entra no backlog (Project 13). Nada é escrito no GitHub sem esse clique.
@@ -565,6 +566,7 @@ convida e define setores, e os testes cobrem força bruta, token reutilizado e r
 | 2026-12-03 | Setor novo agora: só TI. Cobrança é o próximo. |
 | 2026-12-03 | Chamado para o Desenvolvimento só vira issue quando o dev clica em "Criar issue", no repositório do sistema escolhido (FEB, COB ou Gestão), e entra no Project 13. Chamado para o TI fica só no Forge. |
 | 2026-12-03 | A conexão com o GitHub fica em Configurações › GitHub, só para Desenvolvimento. |
+| 2026-12-03 | O Desenvolvimento não tem restrição nos chamados: abre para qualquer setor e, sendo master, abre em nome de qualquer setor (a autoria registrada continua sendo a dele). O setor que recebe muda a situação do chamado. |
 | 2026-11-19 | Investigação com dados do banco: o SELECT é executado em modo somente leitura; o UPDATE sai só depois da prova, como pacote de texto (conferência, contagem, UPDATE e reversão), e nunca é executado pelo Forge. |
 
 ## 11. Relação com outros documentos
