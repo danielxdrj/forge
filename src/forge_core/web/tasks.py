@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import tempfile
 import uuid
 from pathlib import Path
@@ -17,6 +18,7 @@ from ..draft.service import (
 )
 from ..draft.template import PENDING, required_pending, validate_repo
 from ..errors import DraftError
+from ..logging import redact
 from ..storage.drafts import (
     DraftRecord,
     ensure_task_link,
@@ -29,6 +31,8 @@ from ..storage.drafts import (
 )
 from ..storage.seed import list_active_allowed_repos
 from ..tasks.service import TaskService
+
+ISSUE_REF = re.compile(r"^https://github\.com/([^/\s]+)/([^/\s]+)/issues/(\d+)$")
 
 
 def preview_hash(text: str) -> str:
@@ -321,6 +325,38 @@ class WebTaskService:
             "published": published,
             "drafts": drafts,
             "tasks": published + drafts,
+        }
+
+    def task_detail(self, principal: Principal, task_id: str) -> dict:
+        """Detalhe de uma tarefa publicada, lido da issue no GitHub quando a linha é aberta."""
+        self.tasks._auth.require(principal, "editor")
+        task = self.tasks.get_task(task_id)
+        if task is None:
+            raise DraftError("task_missing")
+        issue = link_of_kind(list_task_links(self.repo, task_id), "issue")
+        match = ISSUE_REF.match(issue.url) if issue and issue.url else None
+        if match is None:
+            return {"id": task_id, "published": False}
+        if self.gh is None:
+            raise DraftError("gh_missing")
+        repo = require_allowed_repo(self.repo, f"{match.group(1)}/{match.group(2)}")
+        data = self.gh.view_issue_summary(int(match.group(3)), repo)
+        return {
+            "id": task_id,
+            "published": True,
+            "number": data.get("number"),
+            "url": str(data.get("url") or issue.url),
+            "state": str(data.get("state") or "").lower(),
+            "body": redact(str(data.get("body") or ""))[:20000],
+            "labels": [
+                str(item.get("name") or "") for item in (data.get("labels") or [])
+                if isinstance(item, dict) and item.get("name")
+            ],
+            "assignees": [
+                str(item.get("login") or "") for item in (data.get("assignees") or [])
+                if isinstance(item, dict) and item.get("login")
+            ],
+            "updated_at": str(data.get("updatedAt") or ""),
         }
 
     def _board_or_empty(self) -> dict:

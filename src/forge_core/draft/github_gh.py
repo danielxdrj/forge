@@ -334,6 +334,17 @@ class GhCli:
             raise DraftError("gh_error")
         return data
 
+    def view_issue_summary(self, number: int, repo: str) -> dict:
+        """Detalhe para a tabela de tarefas: corpo, estado, labels e responsáveis. Somente leitura."""
+        text = self._run([
+            "issue", "view", str(int(number)), "--repo", repo,
+            "--json", "number,url,title,body,state,labels,assignees,updatedAt",
+        ], max_output=IMPORT_MAX_OUTPUT)
+        data = _json(text)
+        if not isinstance(data, dict) or "number" not in data:
+            raise DraftError("gh_error")
+        return data
+
     def list_open_project_items(self, limit: int = 300) -> list[dict]:
         """Itens abertos do board Backlog de TI com campos do projeto. Somente leitura; pagina até `limit`."""
         cap = max(1, min(int(limit), 500))

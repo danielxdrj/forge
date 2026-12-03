@@ -20,7 +20,7 @@ from ..storage.sql import SqlRepository
 from .steps import ExecutionSteps, insert_steps, load_steps
 
 SCOPES = ("development", "company_system")
-SECTORS = ("desenvolvimento", "juridico", "financeiro")
+SECTORS = ("desenvolvimento", "ti", "juridico", "financeiro")
 STATUSES = ("active", "paused", "error")
 EXECUTION_STATUSES = ("ok", "error", "running")
 APPROVAL_DECISIONS = ("approved", "rejected")
@@ -271,12 +271,21 @@ class AgentCatalogService:
 
     # --- leitura ---
 
-    def list_agents(self, principal: Principal) -> dict:
-        self._require_reader(principal)
+    def list_agents(self, principal: Principal, sector: str | None = None) -> dict:
+        """Com `sector`, é a visão de um usuário de setor: só os agentes dele, sem papel exigido.
+
+        Quem chama (rota web) já conferiu que a pessoa pertence ao setor e tem a aba liberada.
+        """
+        if sector is None:
+            self._require_reader(principal)
+        else:
+            self._store.require_session(principal)
         rows = self._repo.fetch(
             f"SELECT {AGENT_COLUMNS} FROM agents ORDER BY lower(name), id",
         )
         agents = [_agent_from_row(r) for r in rows]
+        if sector is not None:
+            agents = [a for a in agents if a.sector == sector]
         stats = self._agent_stats([a.id for a in agents])
         agent_views = []
         for a in agents:
@@ -308,10 +317,15 @@ class AgentCatalogService:
             }
         return out
 
-    def get_agent(self, principal: Principal, agent_id: str) -> dict:
-        self._require_reader(principal)
+    def get_agent(self, principal: Principal, agent_id: str, sector: str | None = None) -> dict:
+        """Com `sector`, devolve só o que serve para ver se a automação está funcionando:
+        situação, execuções e passos. Sem log bruto, custo, permissões nem aprovações."""
+        if sector is None:
+            self._require_reader(principal)
+        else:
+            self._store.require_session(principal)
         agent = self._load(agent_id)
-        if agent is None:
+        if agent is None or (sector is not None and agent.sector != sector):
             raise AgentRuleError("not_found")
         rows = self._repo.fetch(
             f"SELECT {EXECUTION_COLUMNS} "
@@ -327,6 +341,28 @@ class AgentCatalogService:
             "WHERE ap.agent_id = ? ORDER BY ap.requested_at DESC, ap.id DESC LIMIT 20",
             (agent_id,),
         )
+        if sector is not None:
+            stats = self._usage_stats(agent_id)
+            return {
+                "agent": agent.as_json(),
+                "executions": [
+                    {
+                        "id": e.id, "agent_id": e.agent_id, "started_at": e.started_at,
+                        "finished_at": e.finished_at, "status": e.status, "event": e.event,
+                        "duration_ms": e.duration_ms, "log": "", "usage": {},
+                        "steps": [
+                            {k: v for k, v in step.items() if k in ("seq", "at", "kind", "message", "duration_ms")}
+                            for step in steps.get(e.id, [])
+                        ],
+                    }
+                    for e in executions
+                ],
+                "stats": {
+                    key: stats[key]
+                    for key in ("executions", "ok", "errors", "success_rate", "avg_duration_ms", "executions_30d")
+                },
+                "approvals": [],
+            }
         return {
             "agent": agent.as_json(),
             "executions": [{**e.as_json(), "steps": steps.get(e.id, [])} for e in executions],

@@ -23,10 +23,17 @@
       ["path", { d: "M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2" }],
     ],
     chevron: [["path", { d: "M6 4l4 4-4 4" }]],
+    ticket: [
+      ["path", { d: "M2.5 5.5a1 1 0 011-1h9a1 1 0 011 1v1.3a1.4 1.4 0 000 2.4v1.3a1 1 0 01-1 1h-9a1 1 0 01-1-1V9.2a1.4 1.4 0 000-2.4z" }],
+      ["path", { d: "M9.5 4.8v6.4" }],
+    ],
+    monitor: [["rect", { x: 2, y: 3, width: 12, height: 8, rx: 1.5 }], ["path", { d: "M6 13.5h4M8 11v2.5" }]],
   };
   var SVG_NS = "http://www.w3.org/2000/svg";
 
   // access: "all" (logado), "reader" (editor ou owner), "owner".
+  // Quem é de Desenvolvimento (editor ou owner) vê todas as áreas. Usuário de setor vê só a
+  // própria área, e nela só as abas liberadas pelo master (who.tabs).
   var AREAS = [
     {
       id: "dev", sector: "desenvolvimento", label: "Desenvolvimento",
@@ -36,6 +43,16 @@
         { tab: "teia", label: "Teia de contexto", icon: "graph", access: "all" },
         { tab: "conexoes", label: "Conexões", icon: "plug", access: "owner", href: "/conexoes" },
         { tab: "agentes", label: "Agentes", icon: "bot", access: "reader" },
+        { tab: "chamados", label: "Chamados", icon: "ticket", access: "reader" },
+        { tab: "email", label: "E-mail", icon: "mail", access: "reader", soon: true },
+        { tab: "notas", label: "Notas", icon: "note", access: "reader", soon: true },
+      ],
+    },
+    {
+      id: "ti", sector: "ti", label: "TI",
+      items: [
+        { tab: "chamados", label: "Chamados", icon: "ticket", access: "reader" },
+        { tab: "agentes", label: "Agentes", icon: "bot", access: "reader" },
         { tab: "email", label: "E-mail", icon: "mail", access: "reader", soon: true },
         { tab: "notas", label: "Notas", icon: "note", access: "reader", soon: true },
       ],
@@ -43,6 +60,7 @@
     {
       id: "juridico", sector: "juridico", label: "Jurídico",
       items: [
+        { tab: "chamados", label: "Chamados", icon: "ticket", access: "reader" },
         { tab: "agentes", label: "Agentes", icon: "bot", access: "reader" },
         { tab: "pecas", label: "Peças", icon: "scale", access: "reader", soon: true },
         { tab: "prazos", label: "Prazos", icon: "calendar", access: "reader", soon: true },
@@ -53,6 +71,7 @@
     {
       id: "financeiro", sector: "financeiro", label: "Financeiro",
       items: [
+        { tab: "chamados", label: "Chamados", icon: "ticket", access: "reader" },
         { tab: "agentes", label: "Agentes", icon: "bot", access: "reader" },
         { tab: "contas", label: "Contas", icon: "wallet", access: "reader", soon: true },
         { tab: "relatorios", label: "Relatórios", icon: "chart", access: "reader", soon: true },
@@ -62,7 +81,7 @@
     },
   ];
   var CONFIG = { id: "configuracoes", label: "Configurações", icon: "gear", tab: "conta" };
-  var CONFIG_TABS = ["conta", "lembretes", "usuarios", "ia", "aparencia"];
+  var CONFIG_TABS = ["conta", "lembretes", "usuarios", "setores", "github", "ia", "aparencia"];
 
   // Hashes antigos (antes das áreas) continuam funcionando.
   var LEGACY = {
@@ -116,9 +135,13 @@
     return item.href || "/#" + area.id + "/" + item.tab;
   }
 
-  function allowed(item, access) {
+  function allowed(item, access, area) {
     if (!access.loggedIn) {
       return false;
+    }
+    if (!access.reader) {
+      // Usuário de setor: só a própria área e as abas liberadas.
+      return !!area && !item.href && area.sector === access.sector && (access.tabs || []).indexOf(item.tab) >= 0;
     }
     if (item.access === "owner") {
       return !!access.owner;
@@ -216,7 +239,7 @@
     var visibleAreas = [];
 
     AREAS.forEach(function (area) {
-      var items = area.items.filter(function (item) { return allowed(item, access); });
+      var items = area.items.filter(function (item) { return allowed(item, access, area); });
       if (!items.length) {
         return;
       }
@@ -275,6 +298,15 @@
       }
     }
     nav.replaceChildren(frag);
+    // No celular a barra rola de lado: a aba atual precisa estar à vista.
+    var active = nav.querySelector(".nav-item.current");
+    if (active && nav.scrollWidth > nav.clientWidth) {
+      var box = nav.getBoundingClientRect();
+      var item = active.getBoundingClientRect();
+      if (item.left < box.left || item.right > box.right) {
+        nav.scrollLeft += item.left - box.left - 8;
+      }
+    }
   }
 
   function areaLabel(id) {
@@ -299,8 +331,35 @@
     return "";
   }
 
+  // A pessoa pode abrir esta rota? Configurações: qualquer pessoa logada.
+  function canSee(route, access) {
+    if (!route || !access.loggedIn) {
+      return false;
+    }
+    if (route.area === CONFIG.id) {
+      return true;
+    }
+    var area = areaById(route.area);
+    return !!area && !!route.item && allowed(route.item, access, area);
+  }
+
+  // Primeira tela que a pessoa pode ver: "area/aba".
+  function home(access) {
+    for (var i = 0; i < AREAS.length; i += 1) {
+      for (var j = 0; j < AREAS[i].items.length; j += 1) {
+        var item = AREAS[i].items[j];
+        if (!item.href && allowed(item, access, AREAS[i])) {
+          return AREAS[i].id + "/" + item.tab;
+        }
+      }
+    }
+    return CONFIG.id + "/" + CONFIG.tab;
+  }
+
   global.ForgeNav = {
     parse: parse,
+    canSee: canSee,
+    home: home,
     render: render,
     areaLabel: areaLabel,
     sectorOf: sectorOf,

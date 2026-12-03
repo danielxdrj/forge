@@ -1,6 +1,7 @@
 """CLI local de autenticação humana (ADR-014). Só linha de comando, sem servidor nem interface web.
 
-Comandos: bootstrap (primeiro dono, uma vez), login implícito em whoami/grant/revoke, logout.
+Comandos: bootstrap (primeiro dono, uma vez), login implícito em whoami/grant/revoke, logout,
+user-create (conta local com e-mail e senha, ADR-018; a senha é digitada no terminal, sem eco).
 A sessão Forge fica no volume (arquivo 0600 com só o token de sessão). O device flow só corre no
 primeiro login ou quando a sessão expirar/for revogada. Papel é relido do banco a cada comando.
 O código de verificação do device flow é mostrado no terminal de quem executa, e só lá.
@@ -9,6 +10,7 @@ Erros saem com código fixo, sem token, sem código de device e sem traceback.
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -21,6 +23,7 @@ from ..errors import AuthenticationError, AuthorizationError, ConfigError, Forge
 from ..storage.secrets import SecretMissingError, apply_database_urls_from_secret_files
 from ..storage.sql import open_repository
 from .github import DeviceFlow, DeviceFlowError, Transport, UrllibTransport
+from .local import AccountError, LocalAccounts
 from .session_file import delete_session_file, read_session_token, session_file_path, write_session_token
 from .store import AuthStore, Principal
 
@@ -102,8 +105,20 @@ def _logout(store: AuthStore, env: Mapping[str, str], out) -> int:
     return 0
 
 
+def _user_create(repo, store: AuthStore, args, out, read_password) -> int:
+    """Conta local criada por quem tem o terminal da instalação. A senha nunca vai para argumento nem log."""
+    first = read_password("Senha: ")
+    if first != read_password("Repita a senha: "):
+        raise AccountError("password_mismatch")
+    LocalAccounts(repo, store).create_from_cli(
+        email=args.email, name=args.name, sector=args.sector, level=args.level, password=first,
+    )
+    print(f"Conta criada: {args.email.strip().lower()} ({args.sector}, {args.level}).", file=out)
+    return 0
+
+
 def run(argv: list[str], env: Mapping[str, str] | None = None, transport: Transport | None = None,
-        out=None, err=None) -> int:
+        out=None, err=None, read_password: Callable[[str], str] | None = None) -> int:
     env = os.environ if env is None else env
     out = out or sys.stdout
     err = err or sys.stderr
@@ -119,6 +134,11 @@ def run(argv: list[str], env: Mapping[str, str] | None = None, transport: Transp
     r = sub.add_parser("revoke", help="revoga concessão de papel (reusa a sessão; só owner)")
     r.add_argument("--grant-id", type=int, required=True)
     sub.add_parser("logout", help="invalida a sessão no banco e apaga o arquivo local")
+    u = sub.add_parser("user-create", help="cria conta local com e-mail e senha (pede a senha no terminal)")
+    u.add_argument("--email", required=True)
+    u.add_argument("--name", default="")
+    u.add_argument("--sector", default="desenvolvimento", choices=("desenvolvimento", "ti", "juridico", "financeiro"))
+    u.add_argument("--level", default="master", choices=("master", "usuario"))
     args = parser.parse_args(argv)
 
     try:
@@ -126,7 +146,7 @@ def run(argv: list[str], env: Mapping[str, str] | None = None, transport: Transp
         settings = load_settings(env)
         if not settings.database_url:
             raise ConfigError("FORGE_DATABASE_URL é obrigatória")
-        if args.cmd != "logout" and not settings.github_client_id:
+        if args.cmd not in ("logout", "user-create") and not settings.github_client_id:
             raise ConfigError("FORGE_GITHUB_CLIENT_ID é obrigatória para entrar")
         try:
             repo = open_repository(settings.database_url, settings.database_migration_url)
@@ -138,6 +158,8 @@ def run(argv: list[str], env: Mapping[str, str] | None = None, transport: Transp
 
         if args.cmd == "logout":
             return _logout(store, env, out)
+        if args.cmd == "user-create":
+            return _user_create(repo, store, args, out, read_password or getpass.getpass)
 
         if not settings.github_client_id:
             raise ConfigError("FORGE_GITHUB_CLIENT_ID é obrigatória para entrar")
@@ -163,7 +185,7 @@ def run(argv: list[str], env: Mapping[str, str] | None = None, transport: Transp
         print(f"forge-auth: falha no login ({exc.code})", file=err)
     except SecretMissingError as exc:
         print(f"forge-auth: {exc}", file=err)
-    except (AuthenticationError, AuthorizationError, ConfigError) as exc:
+    except (AuthenticationError, AuthorizationError, ConfigError, AccountError) as exc:
         print(f"forge-auth: {exc}", file=err)
     except ForgeError as exc:
         print(f"forge-auth: erro ({type(exc).__name__})", file=err)

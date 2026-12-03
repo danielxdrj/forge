@@ -16,6 +16,7 @@ def register_agent_catalog_routes(
     *,
     json_error,
     need_editor_or_owner,
+    need_agent_reader,
     need_owner,
     agent_config=None,
     save_agent_config=None,
@@ -33,11 +34,12 @@ def register_agent_catalog_routes(
 
     @app.get("/api/agents")
     def api_list_agents(request: Request):
-        principal = need_editor_or_owner(request)
-        if isinstance(principal, JSONResponse):
-            return principal
+        reader = need_agent_reader(request)
+        if isinstance(reader, JSONResponse):
+            return reader
+        principal, sector = reader
         try:
-            return agents.list_agents(principal)
+            return agents.list_agents(principal, sector=sector)
         except AuthorizationError:
             return json_error(403, "forbidden")
 
@@ -72,16 +74,19 @@ def register_agent_catalog_routes(
 
     @app.get("/api/agents/{agent_id}")
     def api_get_agent(request: Request, agent_id: str):
-        principal = need_editor_or_owner(request)
-        if isinstance(principal, JSONResponse):
-            return principal
+        reader = need_agent_reader(request)
+        if isinstance(reader, JSONResponse):
+            return reader
+        principal, sector = reader
         try:
-            detail = agents.get_agent(principal, agent_id)
+            detail = agents.get_agent(principal, agent_id, sector=sector)
         except AgentRuleError as exc:
             return _rule(exc)
         except AuthorizationError:
             return json_error(403, "forbidden")
-        detail["config"] = agent_config(principal, detail["agent"]) if agent_config else None
+        # Usuário de setor só acompanha: não recebe a configuração do agente.
+        detail["config"] = agent_config(principal, detail["agent"]) if agent_config and sector is None else None
+        detail["read_only"] = sector is not None
         return detail
 
     @app.post("/api/agents/{agent_id}/config")

@@ -1,7 +1,8 @@
 """Identidades, papéis e sessões humanas (FRG autenticação). Toda decisão de autoridade passa por aqui.
 
 Regras:
-- Identidade = id numérico do GitHub (`gh:<id>`). Login é só exibição (snapshot na sessão).
+- Identidade = id numérico do GitHub (`gh:<id>`) ou conta local (`local:<uuid>`, ADR-018, em
+  `auth/local.py`, onde a senha é conferida). Login é só exibição (snapshot na sessão).
 - Papéis (owner, editor, approver) são concedidos e revogados por linhas append-only. Revogação vale na
   próxima operação: não há cache de papel nem de sessão.
 - Só existe um dono inicial, por bootstrap explícito (linha única em `bootstrap_owner`).
@@ -159,6 +160,29 @@ class AuthStore:
             )
             tx.audit(iid, "auth.session_open", f"session:{sid}", "ok")
         return Principal(iid, login, sid, _issued=_ISSUED), token
+
+    def open_identity_session(
+        self, identity_id: str, login: str, *, expires_at: str | None = None, tx_check=None,
+    ) -> tuple[Principal, str]:
+        """Sessão para uma identidade que já existe e já foi verificada por quem chama (ADR-018).
+
+        Só `auth/local.py` usa: a senha é conferida lá, antes. `tx_check(tx)` roda na mesma transação
+        e pode recusar (conta desativada entre a conferência e a abertura).
+        """
+        token = secrets.token_urlsafe(32)
+        sid = uuid.uuid4().hex
+        with self._repo.transaction() as tx:
+            if not tx.execute("SELECT 1 FROM identities WHERE id = ?", (identity_id,)).fetchall():
+                raise AuthenticationError("invalid_credentials")
+            if tx_check is not None:
+                tx_check(tx)
+            tx.execute(
+                "INSERT INTO sessions (id, identity_id, token_hash, login, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (sid, identity_id, _digest(token), login, self._clock(), expires_at),
+            )
+            tx.audit(identity_id, "auth.session_open", f"session:{sid}", "ok: local")
+        return Principal(identity_id, login, sid, _issued=_ISSUED), token
 
     def resolve_session(self, token: str) -> Principal:
         """Confere o token no banco a cada chamada. Falha genérica: nunca ecoa o token."""

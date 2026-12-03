@@ -143,6 +143,13 @@
   }
 
   state.who = readCachedWho();
+  const setores = window.ForgeSetores({
+    el: el, api: api, state: state, render: render, showToast: showToast, openModal: openModal,
+    pageHeader: pageHeader, cardHead: cardHead, countLabel: countLabel, emptyState: emptyState,
+    settingRow: settingRow, soonButton: soonButton, safeLink: safeLink, fmtDateTime: fmtDateTime,
+    metricCard: metricCard, isEditor: isEditor, isOwner: isOwner, routeSector: routeSector,
+    loadWhoami: loadWhoami, afterLogin: afterLogin, loadAll: loadEditorAndTab,
+  });
   const TEIA_TYPES = [
     { id: "issue", label: "Issues" },
     { id: "pr", label: "PRs" },
@@ -490,10 +497,24 @@
   }
 
   async function loadForTab() {
-    if (!canEditNotes()) {
+    if (!state.who || state.who.must_change) {
       return;
     }
     const tab = activeTab();
+    if (tab === "chamados") {
+      await setores.loadChamados();
+      render();
+      return;
+    }
+    if (tab === "config") {
+      await setores.loadConfig(route().tab);
+      render();
+      return;
+    }
+    // Usuário de setor só carrega Agentes (somente leitura) e as telas "em breve".
+    if (!canEditNotes() && tab !== "agentes" && tab !== "soon") {
+      return;
+    }
     if (tab === "investigacao") {
       await loadInvestigacao();
     } else if (tab === "teia") {
@@ -533,6 +554,23 @@
     return isEditor() || isOwner();
   }
 
+  // O que a navegação precisa saber de quem está logado (nav.js).
+  // Pessoa de um setor (TI, Jurídico, Financeiro): só acompanha, não altera.
+  function isSectorUser() {
+    return !!state.who && !state.who.developer;
+  }
+
+  function navAccess() {
+    const who = state.who || {};
+    return {
+      loggedIn: !!state.who,
+      owner: isOwner(),
+      reader: canEditNotes(),
+      sector: who.sector || "",
+      tabs: who.tabs || [],
+    };
+  }
+
   async function loadEditorData() {
     const repos = await api("/api/repos");
     if (repos.ok) {
@@ -557,6 +595,7 @@
   async function logout() {
     await api("/api/auth/logout", { method: "POST", body: {} });
     stopPoll();
+    setores.reset();
     state.who = null;
     clearCachedWho();
     state.pending = null;
@@ -891,17 +930,22 @@
     if (!window.ForgeNav) {
       return;
     }
-    window.ForgeNav.render(document.getElementById("nav"), route().key, {
-      loggedIn: !!state.who,
-      owner: isOwner(),
-      reader: canEditNotes(),
-    });
+    window.ForgeNav.render(document.getElementById("nav"), route().key, navAccess());
   }
 
 
+  // Situação da tarefa no Forge, em português (o banco guarda o código em inglês).
+  const TASK_STATUS_LABELS = {
+    pending: "pendente",
+    in_progress: "em andamento",
+    blocked: "bloqueada",
+    done: "concluída",
+    cancelled: "cancelada",
+  };
+
   function statusPill(draftStatus, status) {
     const left = draftStatus || "";
-    const right = status || "";
+    const right = TASK_STATUS_LABELS[status] || status || "";
     const label = left && right ? left + " · " + right : (left || right || "—");
     const key = (left || right).toLowerCase();
     let kind = "muted";
@@ -930,12 +974,14 @@
   function renderSession(target) {
     target.replaceChildren();
     if (state.who) {
-      const roles = (state.who.roles || []).join(" · ") || "sem papel";
+      const who = state.who;
+      const display = who.name || who.login;
+      const place = setores.sectorLabel(who.sector) || "Sem setor";
       target.appendChild(el("div", { class: "session-who" }, [
-        el("span", { class: "session-login", text: state.who.login }),
-        el("span", { class: "session-roles", text: roles }),
+        el("span", { class: "session-login", text: display }),
+        el("span", { class: "session-roles", text: place + (who.level === "master" ? " · master" : "") }),
       ]));
-      target.appendChild(el("span", { class: "avatar", "aria-hidden": "true", text: String(state.who.login || "?").slice(0, 2) }));
+      target.appendChild(el("span", { class: "avatar", "aria-hidden": "true", text: String(display || "?").slice(0, 2) }));
       target.appendChild(el("button", { type: "button", class: "btn-sair", text: "Sair", onClick: function () { logout(); } }));
       return;
     }
@@ -943,6 +989,12 @@
   }
 
   function renderLogin(root) {
+    setores.renderLogin(root);
+  }
+
+  // Login pelo GitHub (device flow). Fora da tela de entrada desde o ADR-018; o mesmo fluxo
+  // é usado em Configurações › GitHub para conectar a conta.
+  function renderGithubLogin(root) {
     const box = el("section", { class: "card login-panel" }, [
       el("h2", { text: "Entrar no Forge" }),
     ]);
@@ -1111,14 +1163,22 @@
     } else {
       cols.push(el("th", { text: "", "aria-label": "Ações" }));
     }
-    const table = el("table");
+    const table = el("table", { class: "task-table" });
     table.appendChild(el("thead", null, [el("tr", null, cols)]));
     const tbody = el("tbody");
+    // Cliques em links e botões da linha não abrem nem fecham o detalhe.
+    function fromControl(ev) {
+      return !!(ev.target && ev.target.closest && ev.target.closest("a, button"));
+    }
     tasks.forEach(function (task) {
+      const open = setores.isTaskOpen(task.id);
       const cells = [
-        el("td", { class: "cell-strong", text: task.title || "" }),
-        el("td", { class: "cell-repo", text: task.repo || "" }),
-        el("td", null, [statusPill(task.draft_status, task.status)]),
+        el("td", { class: "cell-strong task-title", "data-label": "Título" }, [
+          el("span", { class: "task-caret", "aria-hidden": "true" }),
+          el("span", { text: task.title || "" }),
+        ]),
+        el("td", { class: "cell-repo", "data-label": "Repositório", text: task.repo || "" }),
+        el("td", { "data-label": "Status" }, [statusPill(task.draft_status, task.status)]),
       ];
       if (kind === "published") {
         const pr = safeLink(task.pr_url, "PR");
@@ -1140,7 +1200,27 @@
           onClick: function () { discardDraft(task.id); },
         })]));
       }
-      tbody.appendChild(el("tr", null, cells));
+      tbody.appendChild(el("tr", {
+        class: "exec-row task-row" + (open ? " open" : ""),
+        tabindex: "0",
+        "aria-expanded": open ? "true" : "false",
+        onClick: function (ev) {
+          if (!fromControl(ev)) {
+            setores.toggleTask(task);
+          }
+        },
+        onKeydown: function (ev) {
+          if ((ev.key === "Enter" || ev.key === " ") && !fromControl(ev)) {
+            ev.preventDefault();
+            setores.toggleTask(task);
+          }
+        },
+      }, cells));
+      if (open) {
+        tbody.appendChild(el("tr", { class: "exec-detail-row" }, [
+          el("td", { colspan: String(cells.length) }, [setores.taskDetailNode(task)]),
+        ]));
+      }
     });
     table.appendChild(tbody);
     list.appendChild(el("div", { class: "table-wrap" }, [table]));
@@ -3283,7 +3363,7 @@
   }
 
   async function loadAgentes() {
-    if (!canEditNotes()) {
+    if (!state.who) {
       return;
     }
     const res = await api("/api/agents");
@@ -3291,7 +3371,8 @@
       state.agentes.items = res.data.agents || [];
       state.agentes.metrics = res.data.metrics || null;
     }
-    const approvals = await api("/api/agents/approvals");
+    // Aprovações são do Desenvolvimento; usuário de setor só acompanha as execuções.
+    const approvals = canEditNotes() ? await api("/api/agents/approvals") : { ok: false };
     if (approvals.ok) {
       state.agentes.approvals = approvals.data.approvals || [];
     }
@@ -3714,7 +3795,8 @@
       el("span", { text: "Criado " + fmtDateTime(agent.created_at) }),
     ]));
 
-    const config = agentConfigSection();
+    const readOnly = !!data.read_only;
+    const config = readOnly ? null : agentConfigSection();
     if (config) {
       body.appendChild(config);
     }
@@ -3723,7 +3805,9 @@
       metricCard("core", stats.executions || 0, null, "Execuções"),
       metricCard("ok", stats.success_rate == null ? "—" : stats.success_rate + "%", null, "Sucesso"),
       metricCard("core", fmtDuration(stats.avg_duration_ms), null, "Duração média"),
-      metricCard("core", fmtUsd(stats.cost_usd), null, "Custo estimado total"),
+      readOnly
+        ? metricCard("danger", stats.errors || 0, null, "Erros")
+        : metricCard("core", fmtUsd(stats.cost_usd), null, "Custo estimado total"),
     ]));
 
     const usageSection = el("div", { class: "agent-section" }, [
@@ -3742,7 +3826,9 @@
       ]));
     }
     usageSection.appendChild(el("p", { class: "field-hint", text: "Custo estimado pelo Claude Code a preço de lista da API. Com assinatura, não é cobrança por chamada; serve para comparar consumo. Cache gravado costuma pesar mais: é o contexto da CLI guardado na primeira chamada." }));
-    body.appendChild(usageSection);
+    if (!readOnly) {
+      body.appendChild(usageSection);
+    }
 
     const execs = data.executions || [];
     const execSection = el("div", { class: "agent-section" }, [
@@ -3750,7 +3836,7 @@
         el("h3", { text: "Execuções" }),
         el("span", { class: "count", text: String(execs.length) + (stats.executions > execs.length ? " de " + stats.executions : "") }),
       ]),
-      el("p", { class: "radar-section-hint", text: "Clique numa execução para ver tokens por tipo, modelo e log." }),
+      el("p", { class: "radar-section-hint", text: readOnly ? "Clique numa execução para ver os passos." : "Clique numa execução para ver tokens por tipo, modelo e log." }),
     ]);
     if (!execs.length) {
       execSection.appendChild(el("p", { class: "radar-empty", text: "Sem execuções registradas." }));
@@ -3773,7 +3859,9 @@
     body.appendChild(execSection);
 
     const perms = el("div", { class: "agent-section" });
-    renderPermissions(perms);
+    if (!readOnly) {
+      renderPermissions(perms);
+    }
     if (perms.firstChild) {
       perms.firstChild.className = "";
       perms.replaceChild(el("div", { class: "radar-section-head" }, [el("h3", { text: "Permissões" })]), perms.firstChild);
@@ -3908,24 +3996,22 @@
     const isDev = sector === "desenvolvimento";
     root.appendChild(pageHeader(
       isDev ? "Agentes" : "Agentes · " + window.ForgeNav.areaLabel(route().area),
-      isDev
-        ? "Agentes que trabalham no desenvolvimento e no sistema da empresa, com permissões explícitas e aprovação humana para escrita."
-        : "Os agentes deste setor ainda estão no plano. Abra um para ver o que ele vai fazer.",
+      !canCreate
+        ? "Acompanhe se as automações do setor estão funcionando. Alterações são feitas pelo Desenvolvimento."
+        : isDev
+          ? "Agentes que trabalham no desenvolvimento e no sistema da empresa, com permissões explícitas e aprovação humana para escrita."
+          : "Os agentes deste setor ainda estão no plano. Abra um para ver o que ele vai fazer.",
       canCreate && isDev ? [el("button", {
         type: "button", class: "primary", text: "Novo agente",
         onClick: function () { openNewAgentModal(); },
       })] : null,
     ));
-    if (!canCreate) {
-      root.appendChild(el("p", { class: "banner banner-warn", text: "Só editor ou owner vê a aba Agentes." }));
-      return;
-    }
     if (state.agentes.notice) {
       showToast(state.agentes.notice);
       state.agentes.notice = "";
     }
     const items = state.agentes.items.filter(function (agent) { return agentSector(agent) === sector; });
-    if (isDev) {
+    if (isDev && canCreate) {
       renderAgentMetrics(root);
     }
     root.appendChild(agentFilters(sector));
@@ -3934,7 +4020,7 @@
     const ids = {};
     items.forEach(function (agent) { ids[agent.id] = true; });
     const approvals = state.agentes.approvals.filter(function (a) { return ids[a.agent_id]; });
-    if (isDev || approvals.length) {
+    if (canCreate && (isDev || approvals.length)) {
       const right = el("div", { class: "agents-right" }, []);
       renderApprovals(right, approvals);
       renderSelectedAgent(right);
@@ -3985,7 +4071,8 @@
       },
     });
     return el("div", { class: "filter-bar", role: "search", "aria-label": "Filtrar agentes" }, [
-      el("div", { class: "filter-field" }, [el("label", { for: "agent-filter-sector", text: "Setor" }), sectorSel]),
+      // Quem é de um setor só enxerga o próprio: o filtro de setor não se aplica.
+      isSectorUser() ? null : el("div", { class: "filter-field" }, [el("label", { for: "agent-filter-sector", text: "Setor" }), sectorSel]),
       el("div", { class: "filter-field" }, [el("label", { for: "agent-filter-status", text: "Status" }), statusSel]),
       el("div", { class: "filter-field filter-grow" }, [el("label", { for: "agent-filter-query", text: "Buscar" }), query]),
     ]);
@@ -4063,7 +4150,9 @@
           el("strong", { text: agent.name }),
           el("span", { class: "muted", text: agent.summary }),
         ]),
-        el("span", { class: "planned-meta" }, [
+        el("span", { class: "planned-meta" }, isSectorUser() ? [
+          el("span", { class: "pill pill-outline", text: "Em breve" }),
+        ] : [
           el("span", { text: agent.trigger }),
           el("span", { text: engineLabel(agent.engine) }),
           el("span", { class: "pill pill-outline", text: "Fase " + agent.phase }),
@@ -4089,7 +4178,10 @@
       variant: "sheet",
       build: function (body) {
         body.appendChild(el("p", { class: "planned-desc", text: agent.description }));
-        body.appendChild(el("dl", { class: "meta-list" }, [
+        body.appendChild(el("dl", { class: "meta-list" }, isSectorUser() ? [
+          el("dt", { text: "Quando roda" }), el("dd", { text: agent.trigger }),
+          el("dt", { text: "Situação" }), el("dd", { text: "Planejado, ainda não está em uso" }),
+        ] : [
           el("dt", { text: "Gatilho" }), el("dd", { text: agent.trigger }),
           el("dt", { text: "Motor" }), el("dd", { text: engineLabel(agent.engine) }),
           el("dt", { text: "Escreve fora do Forge" }), el("dd", { text: agent.writes }),
@@ -4125,13 +4217,22 @@
   }
 
   // --- Configurações ------------------------------------------------------------------------
+  // [aba, rótulo, quem vê]: "all", "dev" (editor ou owner) ou "master".
   const CONFIG_SECTIONS = [
-    ["conta", "Conta"],
-    ["lembretes", "Lembretes"],
-    ["usuarios", "Usuários e permissões"],
-    ["ia", "IA e custos"],
-    ["aparencia", "Aparência"],
+    ["conta", "Conta", "all"],
+    ["lembretes", "Lembretes", "all"],
+    ["usuarios", "Usuários e permissões", "master"],
+    ["setores", "Orquestração de setores", "master"],
+    ["github", "GitHub", "dev"],
+    ["ia", "IA e custos", "master"],
+    ["aparencia", "Aparência", "all"],
   ];
+
+  function configSections() {
+    return CONFIG_SECTIONS.filter(function (sec) {
+      return sec[2] === "all" || (sec[2] === "dev" && canEditNotes()) || (sec[2] === "master" && isOwner());
+    });
+  }
 
   function settingRow(title, desc, control) {
     return el("div", { class: "setting-row" }, [
@@ -4152,9 +4253,13 @@
   }
 
   function renderConfig(root) {
-    const current = route().tab;
-    root.appendChild(pageHeader("Configurações", "Conta, lembretes, usuários, IA e aparência."));
-    const menu = el("nav", { class: "settings-menu", "aria-label": "Seções de configurações" }, CONFIG_SECTIONS.map(function (sec) {
+    const sections = configSections();
+    const wanted = route().tab;
+    const current = sections.some(function (sec) { return sec[0] === wanted; }) ? wanted : "conta";
+    root.appendChild(pageHeader("Configurações", isOwner()
+      ? "Sua conta, as pessoas, o que cada setor vê e as preferências do painel."
+      : "Sua conta e as preferências do painel."));
+    const menu = el("nav", { class: "settings-menu", "aria-label": "Seções de configurações" }, sections.map(function (sec) {
       return el("a", {
         href: "#configuracoes/" + sec[0],
         class: "settings-link" + (sec[0] === current ? " current" : ""),
@@ -4164,14 +4269,16 @@
     }));
     const body = el("section", { class: "card settings-body" });
     const label = (CONFIG_SECTIONS.find(function (sec) { return sec[0] === current; }) || CONFIG_SECTIONS[0])[1];
-    body.appendChild(cardHead(label));
+    const head = cardHead(label);
+    body.appendChild(head);
     if (current === "conta") {
-      const who = state.who || {};
-      body.appendChild(settingRow("Identidade", "Hoje o acesso é pela conta do GitHub.", el("span", { class: "mono", text: who.login || "—" })));
-      body.appendChild(settingRow("Senha", "Login próprio com e-mail e senha.", soonButton("Trocar senha", 2)));
-      body.appendChild(settingRow("Verificação em duas etapas", "Código de um app autenticador a cada login.", soonButton("Ativar", 2)));
-      body.appendChild(settingRow("Sessões ativas", "Ver e encerrar sessões abertas em outros navegadores.", soonButton("Ver sessões", 2)));
-      body.appendChild(soonNote(2, "Senha, verificação em duas etapas e sessões chegam com o login próprio."));
+      setores.renderConta(body);
+    } else if (current === "usuarios") {
+      setores.renderUsuarios(body, head);
+    } else if (current === "setores") {
+      setores.renderSetores(body);
+    } else if (current === "github") {
+      setores.renderGithub(body);
     } else if (current === "lembretes") {
       [["Prazos e vencimentos", "Aviso antes de um prazo ou conta vencer."],
         ["Resumo do dia", "Um resumo curto pela manhã."],
@@ -4179,15 +4286,6 @@
         body.appendChild(settingRow(row[0], row[1], el("input", { type: "checkbox", disabled: "disabled", "aria-label": row[0] })));
       });
       body.appendChild(soonNote(5, "Os avisos chegam no sistema e, se você quiser, por e-mail."));
-    } else if (current === "usuarios") {
-      if (!isOwner()) {
-        body.appendChild(el("p", { class: "muted", text: "Só master gerencia usuários e permissões." }));
-      } else {
-        const roles = (state.who && state.who.roles) || [];
-        body.appendChild(settingRow("Seus papéis", "Hoje os papéis são concedidos pela linha de comando.", el("span", { text: roles.join(", ") || "—" })));
-        body.appendChild(settingRow("Convidar pessoa", "Convite por e-mail, com papel e setores.", soonButton("Convidar", 2)));
-        body.appendChild(settingRow("Setores", "Desenvolvimento, Jurídico e Financeiro: cada pessoa vê os seus.", soonButton("Gerenciar", 2)));
-      }
     } else if (current === "ia") {
       body.appendChild(settingRow("Motor e agenda", "Ficam na configuração de cada agente.", el("a", { href: "#dev/agentes", text: "Abrir Agentes" })));
       body.appendChild(settingRow("Tetos de custo", "Limite por execução, por agente por dia e por mês.", soonButton("Definir", 1)));
@@ -4250,12 +4348,28 @@
       showToast(state.notice);
       state.notice = "";
     }
+    document.body.classList.toggle("auth-open", !state.who);
     if (!state.who) {
       setPageTitle("Entrar");
       renderLogin(app);
       return;
     }
+    if (state.who.must_change) {
+      setPageTitle("Criar senha");
+      setores.renderPasswordGate(app);
+      return;
+    }
+    if (window.ForgeNav && !window.ForgeNav.canSee(route(), navAccess())) {
+      // Rota de outro setor (ou sem acesso): vai para a primeira tela que a pessoa pode ver.
+      window.location.replace("#" + window.ForgeNav.home(navAccess()));
+      return;
+    }
     const tab = activeTab();
+    if (tab === "chamados") {
+      setPageTitle("Chamados · " + window.ForgeNav.areaLabel(route().area));
+      setores.renderChamados(app);
+      return;
+    }
     if (tab === "investigacao") {
       setPageTitle("Investigação");
       renderInvestigacao(app);

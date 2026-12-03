@@ -90,13 +90,37 @@ docker compose -f docker-compose.forge.yml exec forge_backend python -m forge_co
 docker compose -f docker-compose.forge.yml exec forge_backend python -m forge_core.auth.cli grant --github-id <ID_NUMERICO> --role editor
 ```
 
+## Primeiro master e contas dos setores (ADR-018)
+
+O painel entra por **e-mail e senha**. Não existe conta nem senha pronta: o primeiro master é
+criado por comando, e a senha é digitada na hora (não aparece na tela nem fica no histórico).
+**Não** passe a senha como argumento nem por variável de ambiente:
+
+```powershell
+docker compose -f docker-compose.forge.yml exec forge_backend python -m forge_core.auth.cli user-create --email <SEU_EMAIL> --name "<SEU NOME>" --sector desenvolvimento --level master
+```
+
+Depois, já logado como master, crie as contas dos setores em **Configurações › Usuários e
+permissões › Novo usuário** (e-mail, setor e uma senha provisória). No primeiro acesso a pessoa
+é obrigada a trocar a senha. "Redefinir senha" na mesma tela vale para quem esqueceu.
+
+- **Master** (só Desenvolvimento) vê e altera tudo.
+- **Usuário** vê só o próprio setor: abre chamados e acompanha as automações, sem alterar nada.
+- O que cada setor enxerga é ajustado em **Configurações › Orquestração de setores**.
+- A conta do GitHub de cada dev é ligada em **Configurações › GitHub › Conectar**. As issues
+  continuam saindo pelo `gh` logado no container (seção acima).
+- Depois de 5 senhas erradas, a conta fica bloqueada por 15 minutos.
+
+O `bootstrap` por GitHub da seção anterior continua valendo para instalações antigas; numa
+instalação nova, o `user-create` basta.
+
 ## Abrir o painel e criar uma tarefa
 
 ```powershell
 Start-Process 'http://127.0.0.1:8090'
 ```
 
-1. **Entrar com GitHub**: a página mostra o `user_code` e o link de verificação. Autorize no GitHub; a página consulta `/api` sozinha.
+1. **Entrar** com o e-mail e a senha (seção anterior).
 2. `/api/auth/whoami` (via UI) lista login e papéis (canto direito da barra superior). Sem `editor`, a tela de tarefas explica que o owner não basta. A barra esquerda troca Tarefas, Investigação (notas manuais por issue), Teia de contexto (grafo combinado em `/api/context-graph`) e, só para o papel **owner**, Conexões.
 3. **Nova tarefa**: escolha um repositório da allowlist (org `ferreiraeborzone`), cole o contexto escrito (máx. 64 KiB; sem imagem) e **Gerar rascunho**.
 4. Confira a pré-visualização. Comportamento esperado e Critérios de aceite vêm preenchidos mesmo com contexto curto, com prefixo `_Sugestão (revise):_` quando forem inferência. Só Objetivo pode ficar `[PENDENTE]`, e só se o contexto estiver vazio. Edite o corpo na própria prévia (textarea) ou complemente o contexto e **Gerar de novo**. Tipo, prioridade e size vêm sugeridos pelo gerador (opções do board IT Backlog, projeto 13); troque só se quiser. Se `/api/board/fields` falhar (ex.: gh sem escopo `project`), a tela mostra o erro real, não selects vazios.
