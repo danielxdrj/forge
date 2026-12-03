@@ -30,6 +30,14 @@ em andamento de [`docs/PLANO_MESTRE.md`](docs/PLANO_MESTRE.md) e atualize-o no m
 - Grafos Graphify: `graphs/context.py`, `graphs/store.py`, `graphs/indexer.py`.
 - Conexões (somente leitura real): `connections/{service,probes,vault,readonly}.py`.
 - Issues: `issues/{store,importer,related}.py`, `draft/github_gh.py`.
+- Login por e-mail e senha, nível e setor (ADR-018): `auth/local.py`, `web/accounts.py`;
+  primeiro master pela CLI `auth/cli.py user-create`. Nunca crie conta ou senha em código,
+  teste ou fixture versionada.
+- Quem vê o quê por setor: `sectors/access.py` (`Viewer`, `require_tab`). Toda rota nova de
+  setor passa por ele; a tela não é barreira.
+- Chamados entre setores: `tickets/service.py`, `web/tickets.py`. A issue só é criada no clique
+  "Criar issue" de quem é de Desenvolvimento.
+- Telas de login, chamados, usuários e orquestração: `deploy/frontend/html/setores.js`.
 - Agentes (orquestração/governança, aba "Agentes"): `agents.py` (web) sobre as
   tabelas `agents`/`agent_executions`/`agent_approvals`; não confundir com o pacote
   `src/forge_core/agents/` (orchestrator interno, ADR-011), que é outro conceito.

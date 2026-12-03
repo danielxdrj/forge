@@ -1,0 +1,388 @@
+"""Login por e-mail e senha, usuários, acesso por setor e chamados (ADR-018).
+
+As senhas são geradas a cada execução: nenhuma senha fica no repositório.
+"""
+from __future__ import annotations
+
+import io
+import secrets
+
+import pytest
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient
+from test_web_agents import HOST, _h, _settings
+
+from forge_core.auth import local
+from forge_core.auth.cli import run as auth_run
+from forge_core.auth.local import LocalAccounts, hash_password, verify_password
+from forge_core.auth.store import AuthStore
+from forge_core.draft.github_gh import IssueRef
+from forge_core.errors import DraftError
+from forge_core.storage import open_repository
+from forge_core.storage.seed import seed_allowed_repos
+from forge_core.web.app import create_app
+from forge_core.web.security import CSRF_COOKIE
+
+MASTER = "desenvolvimento@forge.test"
+LOGIN_URL = "/api/auth/login/password"
+
+
+@pytest.fixture(autouse=True)
+def _fast_scrypt(monkeypatch):
+    monkeypatch.setattr(local, "_SCRYPT_N", 2 ** 10)
+    monkeypatch.setattr(local, "_DUMMY_HASH", hash_password(secrets.token_urlsafe(16)))
+
+
+def _pw() -> str:
+    return secrets.token_urlsafe(12)
+
+
+class FakeGh:
+    def __init__(self, board_error: str = ""):
+        self.created: list[tuple] = []
+        self.added: list[str] = []
+        self.bodies: list[str] = []
+        self._board_error = board_error
+
+    def preflight(self):
+        if self._board_error:
+            raise DraftError(self._board_error)
+
+    def create_issue(self, repo, title, body_path, assignee):
+        with open(body_path, encoding="utf-8") as handle:
+            self.bodies.append(handle.read())
+        self.created.append((repo, title))
+        return IssueRef(77, f"https://github.com/{repo}/issues/77", title, "OPEN")
+
+    def add_to_project(self, url):
+        self.added.append(url)
+        return "PVTI_x"
+
+
+class World:
+    def __init__(self, tmp_path, gh=None):
+        settings = _settings(tmp_path)
+        self.repo = open_repository(settings.database_url)
+        seed_allowed_repos(self.repo)
+        self.accounts = LocalAccounts(self.repo, AuthStore(self.repo))
+        self.gh = gh or FakeGh()
+        self.app = create_app(self.repo, settings, gh=self.gh)
+        self.passwords: dict[str, str] = {}
+        self.add(MASTER, "desenvolvimento", "master")
+
+    def add(self, email, sector, level="usuario"):
+        self.passwords[email] = _pw()
+        return self.accounts.create_from_cli(
+            email=email, name=email.split("@")[0], sector=sector, level=level, password=self.passwords[email],
+        )
+
+    def client(self):
+        client = TestClient(self.app, base_url="http://127.0.0.1:8090")
+        client.get("/api/health", headers=HOST)
+        return client
+
+    def try_login(self, email, password):
+        client = self.client()
+        res = client.post(
+            LOGIN_URL, headers=_h(client.cookies.get(CSRF_COOKIE)), json={"email": email, "password": password},
+        )
+        return client, res
+
+    def login(self, email, password=None):
+        client, res = self.try_login(email, password or self.passwords[email])
+        assert res.status_code == 200, res.text
+        return client, client.cookies.get(CSRF_COOKIE)
+
+
+def _post(client, csrf, url, payload=None):
+    return client.post(url, headers=_h(csrf), json=payload if payload is not None else {})
+
+
+def test_hash_is_salted_and_verifies():
+    password = _pw()
+    first, second = hash_password(password), hash_password(password)
+    assert first != second and password not in first
+    assert verify_password(password, first)
+    assert not verify_password(password + "x", first)
+    assert not verify_password(password, "lixo")
+
+
+def test_login_ok_and_same_answer_for_wrong_password_and_unknown_email(tmp_path):
+    world = World(tmp_path)
+    client, wrong = world.try_login(MASTER, _pw())
+    _other, unknown = world.try_login("ninguem@forge.test", _pw())
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json()
+    assert wrong.json()["error"] == "invalid_credentials"
+    assert client.get("/api/auth/whoami", headers=HOST).status_code == 401
+    client, _ = world.login(MASTER)
+    who = client.get("/api/auth/whoami", headers=HOST).json()
+    assert who["email"] == MASTER and who["level"] == "master" and who["sector"] == "desenvolvimento"
+    assert who["developer"] is True and who["must_change"] is False
+
+
+def test_password_is_never_stored_or_audited_in_clear(tmp_path):
+    world = World(tmp_path)
+    world.login(MASTER)
+    world.try_login(MASTER, _pw())
+    password = world.passwords[MASTER]
+    for table in ("local_credentials", "audit_log", "login_attempts", "local_accounts"):
+        for row in world.repo.fetch("SELECT * FROM " + table):
+            assert password not in " ".join(str(col) for col in row), table
+    attempts = world.repo.fetch("SELECT email_key FROM login_attempts")
+    assert attempts and all(MASTER not in str(row[0]) for row in attempts)
+
+
+def test_lock_after_repeated_failures(tmp_path):
+    world = World(tmp_path)
+    for _ in range(local.MAX_FAILURES_EMAIL):
+        assert world.try_login(MASTER, _pw())[1].status_code == 401
+    _client, locked = world.try_login(MASTER, world.passwords[MASTER])
+    assert locked.status_code == 429 and locked.json()["error"] == "locked"
+
+
+def test_master_creates_user_who_must_change_password_first(tmp_path):
+    world = World(tmp_path)
+    master, csrf = world.login(MASTER)
+    provisional = _pw()
+    created = _post(master, csrf, "/api/users", {
+        "email": "TI@forge.test", "name": "TI", "sector": "ti", "level": "usuario", "password": provisional,
+    })
+    assert created.status_code == 200, created.text
+    assert created.json()["email"] == "ti@forge.test"
+    again = _post(master, csrf, "/api/users", {"email": "ti@forge.test", "sector": "ti", "password": _pw()})
+    assert again.status_code == 409 and again.json()["error"] == "email_taken"
+    weak = _post(master, csrf, "/api/users", {"email": "x@forge.test", "sector": "ti", "password": "123"})
+    assert weak.status_code == 400
+    # master só existe em Desenvolvimento
+    bad = _post(master, csrf, "/api/users", {
+        "email": "y@forge.test", "sector": "ti", "level": "master", "password": _pw(),
+    })
+    assert bad.status_code == 400
+
+    user, ucsrf = world.login("ti@forge.test", provisional)
+    assert user.get("/api/auth/whoami", headers=HOST).json()["must_change"] is True
+    blocked = user.get("/api/tickets", headers=HOST)
+    assert blocked.status_code == 403 and blocked.json()["error"] == "password_change_required"
+    new = _pw()
+    wrong = _post(user, ucsrf, "/api/auth/password", {"current": _pw(), "new": new})
+    assert wrong.status_code == 400
+    changed = _post(user, ucsrf, "/api/auth/password", {"current": provisional, "new": new})
+    assert changed.status_code == 200, changed.text
+    assert user.get("/api/tickets", headers=HOST).status_code == 200
+    assert world.try_login("ti@forge.test", provisional)[1].status_code == 401
+    world.login("ti@forge.test", new)
+
+
+def test_only_master_manages_users_and_sectors(tmp_path):
+    world = World(tmp_path)
+    world.add("juridico@forge.test", "juridico")
+    user, csrf = world.login("juridico@forge.test")
+    assert user.get("/api/users", headers=HOST).status_code == 403
+    assert _post(user, csrf, "/api/users", {
+        "email": "z@forge.test", "sector": "juridico", "password": _pw(),
+    }).status_code == 403
+    assert user.get("/api/sectors/access", headers=HOST).status_code == 403
+    assert _post(user, csrf, "/api/sectors/access", {
+        "sector": "juridico", "tab": "agentes", "enabled": True,
+    }).status_code == 403
+    for url in ("/api/tasks", "/api/repos", "/api/connections", "/api/investigations"):
+        assert user.get(url, headers=HOST).status_code == 403, url
+
+
+def test_deactivated_user_loses_session_and_login(tmp_path):
+    world = World(tmp_path)
+    ident = world.add("ti@forge.test", "ti")
+    user, _ = world.login("ti@forge.test")
+    master, csrf = world.login(MASTER)
+    assert _post(master, csrf, f"/api/users/{ident}/state", {"active": False}).status_code == 200
+    assert user.get("/api/auth/whoami", headers=HOST).status_code == 401
+    assert world.try_login("ti@forge.test", world.passwords["ti@forge.test"])[1].status_code == 401
+    listed = {u["email"]: u for u in master.get("/api/users", headers=HOST).json()["users"]}
+    assert listed["ti@forge.test"]["active"] is False
+
+
+def test_master_reset_forces_change_and_last_master_is_protected(tmp_path):
+    world = World(tmp_path)
+    ident = world.add("ti@forge.test", "ti")
+    master, csrf = world.login(MASTER)
+    provisional = _pw()
+    assert _post(master, csrf, f"/api/users/{ident}/password", {"password": provisional}).status_code == 200
+    user, _ = world.login("ti@forge.test", provisional)
+    assert user.get("/api/auth/whoami", headers=HOST).json()["must_change"] is True
+    me = master.get("/api/auth/whoami", headers=HOST).json()["identity"]
+    demote = _post(master, csrf, f"/api/users/{me}/level", {"level": "usuario"})
+    assert demote.status_code == 409
+
+
+def _agent(master, csrf, name, sector):
+    res = _post(master, csrf, "/api/agents", {
+        "name": name, "scope": "development", "description": "x", "sector": sector,
+    })
+    assert res.status_code == 200, res.text
+    return res.json()["id"]
+
+
+def test_sector_user_reads_only_own_agents_and_changes_nothing(tmp_path):
+    world = World(tmp_path)
+    world.add("juridico@forge.test", "juridico")
+    master, csrf = world.login(MASTER)
+    mine = _agent(master, csrf, "fechamento", "juridico")
+    other = _agent(master, csrf, "backups", "ti")
+    user, ucsrf = world.login("juridico@forge.test")
+    for url in ("/api/agents", "/api/agents?sector=ti"):
+        names = [a["name"] for a in user.get(url, headers=HOST).json()["agents"]]
+        assert names == ["fechamento"], url
+    detail = user.get(f"/api/agents/{mine}", headers=HOST)
+    assert detail.status_code == 200 and detail.json()["read_only"] is True
+    assert user.get(f"/api/agents/{other}", headers=HOST).status_code in (403, 404)
+    assert _post(user, ucsrf, f"/api/agents/{mine}", {"status": "paused"}).status_code == 403
+    assert _post(user, ucsrf, "/api/agents", {"name": "novo", "scope": "development"}).status_code == 403
+
+
+def test_master_revokes_tab_and_server_enforces_it(tmp_path):
+    world = World(tmp_path)
+    world.add("juridico@forge.test", "juridico")
+    master, csrf = world.login(MASTER)
+    user, _ = world.login("juridico@forge.test")
+    assert "agentes" in user.get("/api/auth/whoami", headers=HOST).json()["tabs"]
+    off = _post(master, csrf, "/api/sectors/access", {"sector": "juridico", "tab": "agentes", "enabled": False})
+    assert off.status_code == 200, off.text
+    juridico = next(s for s in off.json()["sectors"] if s["id"] == "juridico")
+    assert {t["id"]: t["enabled"] for t in juridico["tabs"]}["agentes"] is False
+    assert "agentes" not in user.get("/api/auth/whoami", headers=HOST).json()["tabs"]
+    assert user.get("/api/agents", headers=HOST).status_code == 403
+    assert user.get("/api/tickets", headers=HOST).status_code == 200
+    bad = _post(master, csrf, "/api/sectors/access", {"sector": "juridico", "tab": "nao-existe", "enabled": True})
+    assert bad.status_code == 400
+    _post(master, csrf, "/api/sectors/access", {"sector": "juridico", "tab": "agentes", "enabled": True})
+    assert user.get("/api/agents", headers=HOST).status_code == 200
+
+
+def test_ticket_targets_by_sector(tmp_path):
+    world = World(tmp_path)
+    world.add("ti@forge.test", "ti")
+    world.add("juridico@forge.test", "juridico")
+    master, mcsrf = world.login(MASTER)
+    ti, tcsrf = world.login("ti@forge.test")
+    jur, jcsrf = world.login("juridico@forge.test")
+    base = {"title": "Algo parou", "description": "detalhe", "item": "Outro"}
+    to_dev = {**base, "target": "desenvolvimento"}
+    # Desenvolvimento abre só para o TI.
+    assert _post(master, mcsrf, "/api/tickets", {**to_dev, "system": "feb"}).status_code == 400
+    assert _post(master, mcsrf, "/api/tickets", {**base, "target": "ti"}).status_code == 200
+    # TI abre só para o Desenvolvimento, e precisa dizer o sistema.
+    assert _post(ti, tcsrf, "/api/tickets", {**base, "target": "ti"}).status_code == 400
+    no_system = _post(ti, tcsrf, "/api/tickets", to_dev)
+    assert no_system.status_code == 400 and no_system.json()["error"] == "invalid_system"
+    assert _post(ti, tcsrf, "/api/tickets", {**to_dev, "system": "gestao"}).status_code == 200
+    # Demais setores abrem para os dois.
+    assert _post(jur, jcsrf, "/api/tickets", {**base, "target": "ti"}).status_code == 200
+    sent = _post(jur, jcsrf, "/api/tickets", {**to_dev, "system": "cob"})
+    assert sent.status_code == 200 and sent.json()["status"] == "aberto"
+    assert _post(jur, jcsrf, "/api/tickets", {**base, "title": "", "target": "ti"}).status_code == 400
+
+    jur_board = jur.get("/api/tickets", headers=HOST).json()
+    assert len(jur_board["sent"]) == 2 and jur_board["received"] == [] and jur_board["can_handle"] is False
+    assert [t["id"] for t in jur_board["options"]["targets"]] == ["ti", "desenvolvimento"]
+    assert jur.get("/api/tickets?sector=ti", headers=HOST).status_code == 403
+    ti_board = ti.get("/api/tickets", headers=HOST).json()
+    assert len(ti_board["received"]) == 2 and ti_board["can_handle"] is True and len(ti_board["sent"]) == 1
+    dev_board = master.get("/api/tickets", headers=HOST).json()
+    assert len(dev_board["received"]) == 2 and dev_board["counts"]["aberto"] == 2
+    assert master.get("/api/tickets?sector=juridico", headers=HOST).status_code == 200
+
+
+def test_only_target_sector_changes_status(tmp_path):
+    world = World(tmp_path)
+    world.add("ti@forge.test", "ti")
+    world.add("juridico@forge.test", "juridico")
+    ti, tcsrf = world.login("ti@forge.test")
+    jur, jcsrf = world.login("juridico@forge.test")
+    ticket = _post(jur, jcsrf, "/api/tickets", {"title": "Impressora", "target": "ti"}).json()
+    url = f"/api/tickets/{ticket['id']}/status"
+    assert _post(jur, jcsrf, url, {"status": "resolvido"}).status_code == 403
+    assert _post(ti, tcsrf, url, {"status": "inventado"}).status_code == 400
+    done = _post(ti, tcsrf, url, {"status": "nao_era_problema"})
+    assert done.status_code == 200 and done.json()["status"] == "nao_era_problema"
+    assert _post(ti, tcsrf, "/api/tickets/999/status", {"status": "resolvido"}).status_code == 404
+    # Chamado do TI nunca vira issue.
+    master, mcsrf = world.login(MASTER)
+    not_dev = _post(master, mcsrf, f"/api/tickets/{ticket['id']}/issue")
+    assert not_dev.status_code == 400 and not_dev.json()["error"] == "not_development"
+    assert world.gh.created == []
+
+
+def test_issue_is_created_only_by_dev_click_in_the_system_repo(tmp_path):
+    world = World(tmp_path)
+    world.add("juridico@forge.test", "juridico")
+    jur, jcsrf = world.login("juridico@forge.test")
+    ticket = _post(jur, jcsrf, "/api/tickets", {
+        "title": "Boleto não gera", "description": "Erro ao emitir.", "target": "desenvolvimento",
+        "system": "cob", "item": "Outro",
+    }).json()
+    assert world.gh.created == [], "abrir chamado não escreve no GitHub"
+    url = f"/api/tickets/{ticket['id']}/issue"
+    assert _post(jur, jcsrf, url).status_code == 403
+    assert world.gh.created == []
+    master, mcsrf = world.login(MASTER)
+    res = _post(master, mcsrf, url)
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert world.gh.created == [("ferreiraeborzone/sistema-cobranca-monolith", "Boleto não gera")]
+    assert data["issue_repo"] == "ferreiraeborzone/sistema-cobranca-monolith"
+    assert data["issue_url"].endswith("/issues/77") and data["status"] == "em_andamento" and data["board"] == "ok"
+    assert world.gh.added == [data["issue_url"]]
+    assert "juridico@forge.test" not in world.gh.bodies[0] and "Erro ao emitir." in world.gh.bodies[0]
+    again = _post(master, mcsrf, url)
+    assert again.status_code == 409 and len(world.gh.created) == 1
+    actions = [row[0] for row in world.repo.fetch("SELECT action FROM audit_log WHERE action LIKE 'ticket.%'")]
+    assert {"ticket.create", "ticket.issue"} <= set(actions)
+
+
+def test_issue_survives_backlog_failure(tmp_path):
+    world = World(tmp_path, gh=FakeGh(board_error="gh_not_logged"))
+    world.add("ti@forge.test", "ti")
+    ti, tcsrf = world.login("ti@forge.test")
+    ticket = _post(ti, tcsrf, "/api/tickets", {
+        "title": "Tela travada", "target": "desenvolvimento", "system": "feb",
+    }).json()
+    master, mcsrf = world.login(MASTER)
+    data = _post(master, mcsrf, f"/api/tickets/{ticket['id']}/issue").json()
+    assert data["board"] == "gh_not_logged" and data["issue_url"]
+
+
+def test_ticket_text_is_redacted(tmp_path):
+    world = World(tmp_path)
+    world.add("ti@forge.test", "ti")
+    ti, tcsrf = world.login("ti@forge.test")
+    secret = "ghp_" + "a1B2" * 9
+    ticket = _post(ti, tcsrf, "/api/tickets", {
+        "title": "Token exposto", "description": f"o token é {secret}", "target": "desenvolvimento", "system": "feb",
+    }).json()
+    assert secret not in ticket["description"]
+
+
+def test_cli_creates_first_master_without_echoing_password(tmp_path):
+    settings = _settings(tmp_path)
+    env = {"FORGE_CONFIG_DIR": str(tmp_path), "FORGE_DATABASE_URL": settings.database_url}
+    password = _pw()
+    out, err = io.StringIO(), io.StringIO()
+    code = auth_run(
+        ["user-create", "--email", "dev@forge.test", "--name", "Dev", "--sector", "desenvolvimento",
+         "--level", "master"],
+        env, out=out, err=err, read_password=lambda _prompt: password,
+    )
+    assert code == 0, err.getvalue()
+    assert password not in out.getvalue() + err.getvalue()
+    repo = open_repository(settings.database_url)
+    accounts = LocalAccounts(repo, AuthStore(repo))
+    principal, _token = accounts.authenticate("dev@forge.test", password)
+    assert accounts.level_of(principal.identity_id) == "master"
+    mismatch = iter([_pw(), _pw()])
+    code = auth_run(
+        ["user-create", "--email", "outro@forge.test", "--sector", "ti", "--level", "usuario"],
+        env, out=io.StringIO(), err=io.StringIO(), read_password=lambda _prompt: next(mismatch),
+    )
+    assert code == 1

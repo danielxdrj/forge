@@ -1,0 +1,272 @@
+"""Chamados entre setores.
+
+- Destino `ti`: fica só no Forge, na fila do TI.
+- Destino `desenvolvimento`: quem abre escolhe o sistema; o dev recebe e clica em "Criar issue".
+  Só então a issue nasce no repositório daquele sistema e entra no backlog (Project 13).
+  Nada é escrito no GitHub sem esse clique (AGENTS.md).
+- Quem pode abrir para quem: Desenvolvimento abre só para o TI; TI abre para o Desenvolvimento;
+  os demais setores abrem para os dois.
+- Só o setor de destino (ou o master) muda o status.
+"""
+from __future__ import annotations
+
+import os
+import tempfile
+from datetime import UTC, datetime
+
+from ..areas.catalog import planned_for, sector_label
+from ..auth.store import AuthStore
+from ..draft.template import ASSIGNEE
+from ..errors import AuthorizationError, DraftError, ForgeError
+from ..logging import redact
+from ..sectors.access import Viewer
+from ..storage.seed import ORG
+from ..storage.sql import SqlRepository
+
+TARGETS = ("ti", "desenvolvimento")
+STATUSES = ("aberto", "em_andamento", "resolvido", "sem_acao", "nao_era_problema")
+OPEN_STATUSES = ("aberto", "em_andamento")
+# Sistema escolhido por quem abre o chamado -> repositório onde a issue é criada.
+SYSTEMS: dict[str, tuple[str, str]] = {
+    "feb": ("Sistema FEB", "sistema-feb-monolith"),
+    "cob": ("Sistema COB (Cobrança)", "sistema-cobranca-monolith"),
+    "gestao": ("Sistema Gestão", "sistema-gestao-monolith"),
+}
+OTHER_ITEM = "Outro"
+MAX_TITLE = 160
+MAX_DESCRIPTION = 4000
+MAX_ITEM = 120
+COLUMNS = (
+    "id, origin_sector, target, system, item, title, description, status, created_by, "
+    "created_by_login, created_at, updated_at, updated_by, issue_url, issue_repo"
+)
+
+
+class TicketError(ForgeError):
+    def __init__(self, code: str, hint: str = ""):
+        super().__init__(code if not hint else f"{code}: {hint}")
+        self.code = code
+        self.hint = hint
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def targets_for(sector: str | None) -> tuple[str, ...]:
+    if sector == "desenvolvimento":
+        return ("ti",)
+    if sector == "ti":
+        return ("desenvolvimento",)
+    return TARGETS if sector else ()
+
+
+def _view(row) -> dict:
+    (tid, origin, target, system, item, title, description, status, created_by, login,
+     created_at, updated_at, _updated_by, issue_url, issue_repo) = row
+    return {
+        "id": tid,
+        "origin_sector": origin,
+        "origin_label": sector_label(origin),
+        "target": target,
+        "target_label": sector_label(target),
+        "system": system,
+        "system_label": SYSTEMS[system][0] if system in SYSTEMS else "",
+        "item": item,
+        "title": title,
+        "description": description,
+        "status": status,
+        "created_by": created_by,
+        "created_by_login": login,
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "issue_url": issue_url,
+        "issue_repo": issue_repo,
+    }
+
+
+class TicketService:
+    def __init__(self, repo: SqlRepository, store: AuthStore, gh=None):
+        self._repo = repo
+        self._store = store
+        self._gh = gh
+
+    # --- leitura ---
+
+    def _items_for(self, sector: str) -> list[str]:
+        """O que pode ter dado ruim: as automações do setor (ativas e planejadas) e "Outro"."""
+        rows = self._repo.fetch("SELECT name FROM agents WHERE sector = ? ORDER BY lower(name)", (sector,))
+        names = [row[0] for row in rows]
+        names += [agent.name for agent in planned_for(sector) if agent.name not in names]
+        return names + [OTHER_ITEM]
+
+    def options(self, viewer: Viewer) -> dict:
+        sector = viewer.sector or ""
+        return {
+            "targets": [{"id": t, "label": sector_label(t)} for t in targets_for(viewer.sector)],
+            "systems": [{"id": key, "label": label} for key, (label, _repo) in SYSTEMS.items()],
+            "items": self._items_for(sector) if sector else [OTHER_ITEM],
+            "statuses": list(STATUSES),
+        }
+
+    def _can_handle(self, viewer: Viewer, target: str) -> bool:
+        if viewer.master:
+            return True
+        if target == "desenvolvimento":
+            return viewer.developer
+        return viewer.sector == target
+
+    def board(self, viewer: Viewer, sector: str | None = None) -> dict:
+        """Chamados de um setor: os que ele abriu e, se for TI ou Desenvolvimento, os que recebeu.
+
+        Só o master olha um setor que não é o dele.
+        """
+        sector = sector or viewer.sector
+        if not sector:
+            raise AuthorizationError("forbidden")
+        if sector != viewer.sector and not viewer.master:
+            raise AuthorizationError("forbidden")
+        sent = self._repo.fetch(
+            f"SELECT {COLUMNS} FROM tickets WHERE origin_sector = ? ORDER BY id DESC LIMIT 200", (sector,),
+        )
+        received = []
+        if sector in TARGETS:
+            received = self._repo.fetch(
+                f"SELECT {COLUMNS} FROM tickets WHERE target = ? ORDER BY id DESC LIMIT 300", (sector,),
+            )
+        received_views = [_view(row) for row in received]
+        counts = {status: 0 for status in STATUSES}
+        for item in received_views:
+            counts[item["status"]] += 1
+        return {
+            "sector": sector,
+            "sector_label": sector_label(sector),
+            "sent": [_view(row) for row in sent],
+            "received": received_views,
+            "counts": counts,
+            "can_handle": sector in TARGETS and self._can_handle(viewer, sector),
+            "can_open": sector == viewer.sector,
+            "options": self.options(viewer),
+        }
+
+    def _load(self, ticket_id: int) -> dict:
+        rows = self._repo.fetch(f"SELECT {COLUMNS} FROM tickets WHERE id = ?", (int(ticket_id),))
+        if not rows:
+            raise TicketError("not_found")
+        return _view(rows[0])
+
+    # --- escrita ---
+
+    def create(self, viewer: Viewer, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            raise TicketError("invalid_json")
+        if not viewer.sector:
+            raise AuthorizationError("forbidden")
+        target = str(payload.get("target") or "").strip()
+        if target not in targets_for(viewer.sector):
+            raise TicketError("invalid_target")
+        system = str(payload.get("system") or "").strip()
+        if target == "desenvolvimento":
+            if system not in SYSTEMS:
+                raise TicketError("invalid_system")
+        else:
+            system = ""
+        title = " ".join(str(payload.get("title") or "").split())
+        if not title or len(title) > MAX_TITLE:
+            raise TicketError("invalid_title")
+        description = str(payload.get("description") or "").strip()
+        if len(description) > MAX_DESCRIPTION:
+            raise TicketError("invalid_description")
+        item = " ".join(str(payload.get("item") or "").split())[:MAX_ITEM] or OTHER_ITEM
+        ts = _now()
+        with self._store.authorized(viewer.principal, None) as tx:
+            row = tx.execute(
+                "INSERT INTO tickets (origin_sector, target, system, item, title, description, status, "
+                "created_by, created_by_login, created_at, updated_at, updated_by) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'aberto', ?, ?, ?, ?, ?) RETURNING id",
+                (viewer.sector, target, system, item, redact(title), redact(description),
+                 viewer.identity_id, viewer.principal.login, ts, ts, viewer.identity_id),
+            ).fetchone()
+            ticket_id = row[0]
+            tx.audit(
+                viewer.identity_id, "ticket.create", f"ticket:{ticket_id}",
+                f"ok: origin={viewer.sector} target={target} system={system or '-'}",
+            )
+        return self._load(ticket_id)
+
+    def set_status(self, viewer: Viewer, ticket_id: int, status: str) -> dict:
+        if status not in STATUSES:
+            raise TicketError("invalid_status")
+        ticket = self._load(ticket_id)
+        if not self._can_handle(viewer, ticket["target"]):
+            raise AuthorizationError("forbidden")
+        with self._store.authorized(viewer.principal, None) as tx:
+            tx.execute(
+                "UPDATE tickets SET status = ?, updated_at = ?, updated_by = ? WHERE id = ?",
+                (status, _now(), viewer.identity_id, int(ticket_id)),
+            )
+            tx.audit(viewer.identity_id, "ticket.status", f"ticket:{ticket_id}", f"ok: status={status}")
+        return self._load(ticket_id)
+
+    def create_issue(self, viewer: Viewer, ticket_id: int) -> dict:
+        """O dev confirma o recebimento: cria a issue no repositório do sistema e põe no backlog.
+
+        É a única escrita no GitHub deste módulo, e só acontece por este clique explícito.
+        """
+        self._store.require(viewer.principal, "editor")
+        ticket = self._load(ticket_id)
+        if ticket["target"] != "desenvolvimento":
+            raise TicketError("not_development")
+        if ticket["issue_url"]:
+            raise TicketError("issue_exists")
+        if ticket["system"] not in SYSTEMS:
+            raise TicketError("invalid_system")
+        if self._gh is None:
+            raise DraftError("gh_missing")
+        repo = f"{ORG}/{SYSTEMS[ticket['system']][1]}"
+        body = self._issue_body(ticket)
+        fd, path = tempfile.mkstemp(prefix="forge-chamado-", suffix=".md")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(body)
+            ref = self._gh.create_issue(repo, ticket["title"], path, ASSIGNEE)
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        with self._store.authorized(viewer.principal, "editor") as tx:
+            tx.execute(
+                "UPDATE tickets SET issue_url = ?, issue_repo = ?, status = ?, updated_at = ?, updated_by = ? "
+                "WHERE id = ?",
+                (ref.url, repo, "em_andamento" if ticket["status"] == "aberto" else ticket["status"],
+                 _now(), viewer.identity_id, int(ticket_id)),
+            )
+            tx.audit(viewer.identity_id, "ticket.issue", f"ticket:{ticket_id}", f"ok: repo={repo} issue={ref.number}")
+        board = "ok"
+        try:
+            self._gh.preflight()
+            self._gh.add_to_project(ref.url)
+        except DraftError as exc:
+            # A issue já existe; o backlog pode ser ajustado à mão. O chamado guarda o link.
+            board = exc.code
+            self._repo.record_audit(viewer.identity_id, "ticket.board", f"ticket:{ticket_id}", f"error: {exc.code}")
+        return {**self._load(ticket_id), "board": board}
+
+    @staticmethod
+    def _issue_body(ticket: dict) -> str:
+        description = ticket["description"] or "(sem descrição)"
+        return "\n".join([
+            f"## Chamado #{ticket['id']} — {ticket['origin_label']}",
+            "",
+            f"- **Sistema:** {ticket['system_label']}",
+            f"- **O que deu ruim:** {ticket['item']}",
+            f"- **Aberto em:** {ticket['created_at'][:10]}",
+            "",
+            "### Descrição",
+            "",
+            redact(description),
+            "",
+            "_Issue criada pelo Forge a partir de um chamado, depois da confirmação de quem recebeu._",
+            "",
+        ])

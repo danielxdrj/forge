@@ -19,7 +19,7 @@ organizado por setores. Ele é consultado e atualizado a cada fase.
 | --- | --- | --- |
 | 0 | Áreas e navegação por setor | em andamento |
 | 1 | Desenvolvimento completo | pendente |
-| 2 | Identidade e segurança (login próprio, 2FA, perfis) | pendente |
+| 2 | Identidade e segurança (login próprio, 2FA, perfis) | parte adiantada em 03/12/2026 (ver Fase 2) |
 | 3 | Servidor da empresa | pendente |
 | 4 | Forge Bot | pendente |
 | 5 | Integrações: e-mail, notas e lembretes | pendente |
@@ -101,15 +101,23 @@ Forge
 │   ├─ Teia de contexto
 │   ├─ Conexões            (master)
 │   ├─ Agentes
+│   ├─ Chamados            (fila recebida + abrir para o TI)
 │   ├─ E-mail              em breve
 │   └─ Notas
+├─ TI
+│   ├─ Chamados            (fila recebida + abrir para o Desenvolvimento)
+│   ├─ Agentes             (só o catálogo de futuros, por enquanto)
+│   ├─ E-mail              em breve
+│   └─ Notas               em breve
 ├─ Jurídico
+│   ├─ Chamados            (abrir para o TI ou o Desenvolvimento)
 │   ├─ Agentes             (só o catálogo de futuros, por enquanto)
 │   ├─ Peças e modelos     em breve
 │   ├─ Prazos              em breve
 │   ├─ E-mail              em breve
 │   └─ Notas               em breve
 ├─ Financeiro
+│   ├─ Chamados            (abrir para o TI ou o Desenvolvimento)
 │   ├─ Agentes             (só o catálogo de futuros, por enquanto)
 │   ├─ Contas e vencimentos em breve
 │   ├─ Relatórios          em breve
@@ -120,6 +128,8 @@ Forge
 ```
 
 - Cada área é um grupo que abre e fecha. A área atual fica aberta.
+- Quem é de um setor (nível usuário) vê só o grupo do próprio setor, com as abas que o master
+  liberou em Configurações › Orquestração de setores. Quem é de Desenvolvimento vê todos.
 - Os rótulos de grupo são pequenos e discretos, em cor `--muted`.
 - Em ≤960px a sidebar vira barra no topo, com um seletor de área e as abas da área em rolagem
   horizontal.
@@ -158,9 +168,11 @@ a mesma fonte.
 
 | Seção | Conteúdo | Quem vê | Quando funciona |
 | --- | --- | --- | --- |
-| Conta | Nome, e-mail, troca de senha, 2FA, sessões ativas com "encerrar" | todos | Fase 2 |
+| Conta | Nome, e-mail, troca de senha, 2FA, sessões ativas com "encerrar" | todos | troca de senha funciona; 2FA e sessões na Fase 2 |
 | Lembretes | O que avisar e por onde (no sistema ou por e-mail) | todos | Fase 5 |
-| Usuários e permissões | Convidar, papel, setores, desativar | master | Fase 2 |
+| Usuários e permissões | Criar conta, nível, setor, desativar, redefinir senha | master | funciona; convite por e-mail na Fase 2 |
+| Orquestração de setores | Ligar e pausar as automações de cada setor; liberar ou retirar abas | master | funciona |
+| GitHub | Conta GitHub conectada e botão Conectar | Desenvolvimento | funciona (vínculo); autoria por dev depende da D-13 |
 | IA e custos | Modelo padrão por uso, tetos de custo, consumo do mês | master | Fase 1 |
 | Aparência | Tema claro, escuro ou sistema | todos | Fase 0 |
 
@@ -170,15 +182,21 @@ Na Fase 0, a tela existe com todas as seções. O que ainda não funciona aparec
 
 ## 4. Modelo de acesso
 
-Proposta (decisão D-01): **papel** e **setor** são coisas separadas.
+Aprovado em 03/12/2026 (D-01) e implementado conforme o
+[ADR-018](arquitetura/adr/ADR-018-identidade-local.md): **papel** e **setor** são coisas separadas.
+Na implementação, `master` são os papéis `owner` + `editor` de antes e `usuario` é a conta sem
+papel, com um setor. Por ora cada pessoa tem **um** setor, e `master` só existe em Desenvolvimento.
 
 - **Papel** diz o que a pessoa pode fazer:
   - `master`: tudo, incluindo usuários, conexões, IA e custos;
   - `usuario`: usa as áreas dos seus setores;
   - `aprovador`: aprova ações de agentes. Continua existindo, porque o ADR-014 proíbe
     aprovar a própria edição.
-- **Setor** diz o que a pessoa vê: `desenvolvimento`, `juridico`, `financeiro`. Uma pessoa pode
-  ter mais de um setor.
+- **Setor** diz o que a pessoa vê: `desenvolvimento`, `ti`, `juridico`, `financeiro`. Uma pessoa
+  pode ter mais de um setor (hoje: um só).
+- **Usuário de setor não altera nada.** Ele abre chamados e acompanha se as automações do setor
+  estão funcionando (situação, última execução e passos). Ligar, pausar ou configurar agente é
+  só do master.
 - O que foi pedido como "advogado" e "financeiro" vira `usuario` com o setor correspondente.
   Assim, um setor novo amanhã não exige papel novo.
 - **Migração dos papéis atuais:** `owner` → `master`; `editor` → `usuario` com o setor
@@ -346,11 +364,16 @@ código de uma função abre na teia.
 Antes de codar: ADR-018 (identidade local), que complementa o ADR-014 sem desfazer as garantias
 dele (append-only, revogação checada na transação, sessão com hash).
 
+**Adiantado em 03/12/2026** (pedido do responsável, para os setores entrarem): os itens `[x]`
+abaixo. O restante da fase continua pendente e **continua obrigatório antes da Fase 3**.
+
 **Login e senha**
-- [ ] Login por e-mail e senha, com hash argon2id. Trocar a senha grava uma credencial nova; a
-  antiga é revogada, nunca editada.
-- [ ] Sem cadastro aberto. O master convida, e a pessoa define a senha pelo link do convite,
-  de uso único.
+- [x] Login por e-mail e senha. Trocar a senha grava uma credencial nova; a antiga é revogada,
+  nunca editada. O hash é scrypt da biblioteca padrão, e não argon2id, para não acrescentar
+  dependência (ADR-018, D2).
+- [x] Sem cadastro aberto e sem conta pronta. O primeiro master nasce por comando no container;
+  ele cria as outras contas com senha provisória, trocada no primeiro acesso.
+- [ ] Convite por e-mail: a pessoa define a senha pelo link do convite, de uso único.
 - [ ] "Esqueci minha senha":
   - token com hash, válido por 15 min e de uso único;
   - a resposta é a mesma para e-mail existente e inexistente.
@@ -360,18 +383,22 @@ dele (append-only, revogação checada na transação, sessão com hash).
   - segredo cifrado com chave fora do Git;
   - 10 códigos de recuperação guardados como hash;
   - obrigatório para master (D-03 decide para os demais).
-- [ ] Rate limit por IP e por conta no login, no reset e em `/api/auth/login/start`
-  (`web/app.py:381`).
+- [x] Limite de tentativas por conta e por IP no login por senha (5 por e-mail e 30 por IP em
+  15 minutos).
+- [ ] O mesmo limite no reset e em `/api/auth/login/start`.
 - [ ] Teto no `PendingStore` (`web/pending.py:25`) e fim do audit_log anônimo que pode encher
   sem limite.
 - [ ] Prazo absoluto de sessão além do deslizante (`auth/store.py:227-263`), sessões
   `expires_at NULL` tratadas, e a lista de sessões em Configurações › Conta.
 
 **Papéis e GitHub**
-- [ ] Migration de papéis e setores (seção 4), com `ROLES` (`auth/store.py:31`), `roles_of` e
-  as checagens do front (`app.js:474-484`) atualizados.
-- [ ] O login pelo GitHub sai (ou vira "vincular conta", conforme D-02). Hoje qualquer conta
-  GitHub cria identidade e sessão (`auth/store.py:84-161`).
+- [x] Nível (master ou usuário) e setor por pessoa (migration `0024`), com a tela de Usuários e
+  as checagens no servidor (`sectors/access.py`). Os papéis `owner`/`editor`/`approver`
+  continuam por baixo (ADR-018, D4).
+- [x] O GitHub saiu da tela de entrada e virou "Conectar" em Configurações › GitHub, só para
+  Desenvolvimento.
+- [ ] Desligar de vez a entrada direta pelo GitHub (D-02). A rota antiga ainda aceita qualquer
+  conta GitHub e cria identidade sem papel (`auth/store.py`).
 - [ ] GitHub App da empresa como bot (ADR-007): permissões só nos repositórios escolhidos,
   token de 1 hora e chave privada no cofre.
 
@@ -380,8 +407,24 @@ dele (append-only, revogação checada na transação, sessão com hash).
 - [ ] Atualizar `PRODUCT.md`, `ROADMAP.md`, `ARCHITECTURE.md` e
   `docs/operacao/autenticacao-humana.md`.
 
-Dependências novas previstas, que precisam de aprovação: `argon2-cffi`, `pyotp` e
-possivelmente uma de rate limit.
+Dependências novas previstas, que precisam de aprovação: `pyotp` (2FA) e, se o hash mudar
+para argon2id, `argon2-cffi`.
+
+**Chamados e setor de TI** (entregues junto, em 03/12/2026)
+- [x] Setor TI (migration `0025`), com as abas e os agentes planejados no catálogo.
+- [x] Chamados entre setores (`tickets/service.py`): cada setor abre para o TI e para o
+  Desenvolvimento; o Desenvolvimento abre só para o TI; o TI abre para o Desenvolvimento.
+- [x] Chamado para o Desenvolvimento: quem abre escolhe o sistema (FEB, COB ou Gestão). O dev
+  recebe na fila e clica em **Criar issue**; só então a issue nasce no repositório daquele
+  sistema e entra no backlog (Project 13). Nada é escrito no GitHub sem esse clique.
+- [x] Chamado para o TI fica só no Forge, na fila do TI, com contadores por situação.
+- [x] Quem recebe decide a situação: em andamento, resolvido, encerrado sem ação ou não era
+  problema.
+- [x] Orquestração de setores: abas liberadas por setor (`sector_area_access`) e liga/pausa das
+  automações, só para o master.
+- [x] Tarefas em tabela que abre e fecha, com o corpo, as etiquetas e o responsável da issue
+  lidos do GitHub só quando a linha é aberta (`GET /api/tasks/{id}/detail`).
+- [ ] Setor Cobrança (o próximo a entrar).
 
 **Pronto quando:** dá para entrar com senha e 2FA, recuperar a senha por e-mail, o master
 convida e define setores, e os testes cobrem força bruta, token reutilizado e revogação.
@@ -495,7 +538,6 @@ convida e define setores, e os testes cobrem força bruta, token reutilizado e r
 
 | # | Pergunta | Bloqueia |
 | --- | --- | --- |
-| D-01 | Aprovar o modelo papel × setor da seção 4? | Fase 2 |
 | D-02 | O login pelo GitHub sai de vez ou fica como "vincular conta" para quem é de Desenvolvimento? | Fase 2 |
 | D-03 | 2FA obrigatório para todos ou só para master? | Fase 2 |
 | D-04 | Provedor de e-mail: Google Workspace, Microsoft 365 ou SMTP próprio? | Fases 2 e 5 |
@@ -507,6 +549,8 @@ convida e define setores, e os testes cobrem força bruta, token reutilizado e r
 | D-10 | Tetos de custo: por execução, por agente por dia e global por mês | Fase 1 |
 | D-11 | Onde fica o servidor (máquina interna ou VPS), domínio e quem administra | Fase 3 |
 | D-12 | Preço, se o Forge for vendido: decidir depois da Fase 3, com o custo real por agente medido | — |
+| D-13 | Issues e commits em nome de cada dev: exige guardar um token do GitHub por pessoa, o que o ADR-014 proíbe hoje. Aceitar esse risco (com cofre) ou manter a conta da instalação? | autoria por dev |
+| D-14 | Destino dos chamados do TI além da fila no Forge (aviso por e-mail, prazo de atendimento, relatório)? | evolução dos chamados |
 
 ## 10. Registro de decisões
 
@@ -516,6 +560,11 @@ convida e define setores, e os testes cobrem força bruta, token reutilizado e r
 | 2026-11-19 | O bot do GitHub será um GitHub App da empresa, não uma conta pessoal (alinhado ao ADR-007). |
 | 2026-11-19 | O Forge Bot responde em camadas (sem IA → Haiku → Sonnet) para não gastar tokens à toa. |
 | 2026-11-19 | Áreas sem conteúdo aparecem como "em breve", com o catálogo de agentes planejados. |
+| 2026-12-03 | D-01 aprovada: nível (master ou usuário) separado de setor. Master só em Desenvolvimento; usuário de setor não altera nada, só abre chamados e acompanha as automações do setor. |
+| 2026-12-03 | Login por e-mail e senha adiantado da Fase 2 (ADR-018). Sem conta nem senha no código: o primeiro master nasce por comando, os demais pela tela. 2FA continua obrigatório antes da Fase 3. |
+| 2026-12-03 | Setor novo agora: só TI. Cobrança é o próximo. |
+| 2026-12-03 | Chamado para o Desenvolvimento só vira issue quando o dev clica em "Criar issue", no repositório do sistema escolhido (FEB, COB ou Gestão), e entra no Project 13. Chamado para o TI fica só no Forge. |
+| 2026-12-03 | A conexão com o GitHub fica em Configurações › GitHub, só para Desenvolvimento. |
 | 2026-11-19 | Investigação com dados do banco: o SELECT é executado em modo somente leitura; o UPDATE sai só depois da prova, como pacote de texto (conferência, contagem, UPDATE e reversão), e nunca é executado pelo Forge. |
 
 ## 11. Relação com outros documentos
@@ -527,4 +576,5 @@ convida e define setores, e os testes cobrem força bruta, token reutilizado e r
   - [ADR-006](arquitetura/adr/ADR-006-aprovacao-e-desativacao.md): aprovação e desativação;
   - [ADR-007](arquitetura/adr/ADR-007-integracao-github.md): GitHub App;
   - [ADR-014](arquitetura/adr/ADR-014-autenticacao-humana.md): base da autenticação;
-  - [ADR-017](arquitetura/adr/ADR-017-painel-web-local-container.md): painel web.
+  - [ADR-017](arquitetura/adr/ADR-017-painel-web-local-container.md): painel web;
+  - [ADR-018](arquitetura/adr/ADR-018-identidade-local.md): login por e-mail e senha, nível e setor.

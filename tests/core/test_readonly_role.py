@@ -39,6 +39,12 @@ def test_readonly_selects_tasks_but_not_token_hash_or_insert(pg_env):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("SELECT token_hash FROM sessions")
         conn.rollback()
+        for table in ("local_credentials", "login_attempts"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT * FROM " + table)
+            conn.rollback()
+        conn.execute("SELECT email FROM local_accounts")
+        conn.rollback()
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('x', 'y', 'pending', 't', 't')")
         conn.rollback()

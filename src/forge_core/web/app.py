@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from ..agent_catalog.service import AgentCatalogService
 from ..ai_settings import AiSettings, SettingsError
 from ..auth.github import DeviceFlow, DeviceFlowError, Transport, UrllibTransport
+from ..auth.local import LocalAccounts
 from ..auth.store import AuthStore, Principal
 from ..config import Settings
 from ..connections.probes import ConnectionProbes
@@ -30,7 +31,10 @@ from ..notes.service import NoteService
 from ..obsidian.vault import ObsidianVault
 from ..radar.service import AGENT_NAME as RADAR_AGENT_NAME
 from ..radar.service import RadarScheduler, RadarService
+from ..sectors.access import SectorAccess
 from ..storage.sql import SqlRepository
+from ..tickets.service import TicketService
+from .accounts import register_account_routes
 from .agents import register_agent_catalog_routes
 from .ai_settings import register_ai_settings_routes
 from .areas import register_area_routes
@@ -54,12 +58,14 @@ from .security import (
     effective_host,
     host_allowed,
     new_token,
+    peer_is_trusted,
     require_editor,
     require_owner,
     roles_of,
     session_expires_at,
 )
 from .tasks import WebTaskService
+from .tickets import register_ticket_routes
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -113,6 +119,9 @@ def create_app(
         graph_prompt_max_nodes=settings.graph_prompt_max_nodes,
         graph_prompt_max_chars=settings.graph_prompt_max_chars,
     )
+    accounts = LocalAccounts(repo, store, clock=clock_wall)
+    access = SectorAccess(repo, store, accounts)
+    tickets = TicketService(repo, store, gh)
     connections_vault = vault if vault is not None else ConnectionsVault.from_env()
     connections = ConnectionService(repo, store, connections_vault, probes)
     notes = NoteService(repo, store)
@@ -153,6 +162,9 @@ def create_app(
     app.state.radar = radar
     app.state.ai_settings = ai_settings
     app.state.radar_scheduler = radar_scheduler
+    app.state.accounts = accounts
+    app.state.access = access
+    app.state.tickets = tickets
 
     def _audit(actor: str, action: str, target: str, result: str) -> None:
         repo.record_audit(actor, action, target, redact(result))
@@ -175,9 +187,11 @@ def create_app(
         if not raw:
             return None
         try:
-            return store.resolve_session(raw)
+            principal = store.resolve_session(raw)
         except AuthenticationError:
             return None
+        # Conta desativada pelo master não entra, nem com sessão nova do GitHub.
+        return principal if accounts.is_active(principal.identity_id) else None
 
     def _json_error(status: int, code: str, **extra) -> JSONResponse:
         payload = {"error": code, **{k: v for k, v in extra.items() if v not in (None, "", [])}}
@@ -242,8 +256,12 @@ def create_app(
         }
         return body, browser_id, dc.expires_in
 
-    def _poll_device(browser_id: str | None) -> tuple[dict, str | None]:
-        """Devolve (corpo JSON, token de sessão ou None). Token GitHub não sai daqui."""
+    def _poll_device(browser_id: str | None, link_to: Principal | None = None) -> tuple[dict, str | None]:
+        """Devolve (corpo JSON, token de sessão ou None). Token GitHub não sai daqui.
+
+        Com `link_to`, o token só serve para ler a identidade e gravar o vínculo da conta
+        (Configurações › GitHub). Nenhuma sessão é aberta e o token é descartado.
+        """
         item = pending.get(browser_id) if browser_id else None
         if item is None:
             return {"status": "idle"}, None
@@ -274,6 +292,18 @@ def create_app(
                 "verification_uri": item.device.verification_uri,
             }, None
         github_token = attempt.token
+        if link_to is not None:
+            try:
+                ident = flow.identity(github_token)
+                linked = accounts.link_github(link_to, ident.github_id, ident.login)
+            except (AuthenticationError, AuthorizationError, DeviceFlowError):
+                pending.pop(browser_id)
+                return {"status": "error"}, None
+            finally:
+                github_token = None
+                attempt = None
+            pending.pop(browser_id)
+            return {"status": "linked", "github": linked}, None
         try:
             expires = session_expires_at(settings.session_ttl_seconds, clock_wall)
             principal, session_token = store.open_session(github_token, expires_at=expires)
@@ -299,7 +329,55 @@ def create_app(
         principal = _principal(request)
         if principal is None:
             return _json_error(401, "invalid_session")
+        if accounts.must_change(principal.identity_id):
+            return _json_error(403, "password_change_required")
         return principal
+
+    def _client_ip(request: Request) -> str:
+        peer = request.client.host if request.client else ""
+        if settings.trust_forwarded and peer_is_trusted(peer, settings.trusted_proxies):
+            real = (request.headers.get("x-real-ip") or "").strip()
+            if real:
+                return real
+        return peer or ""
+
+    def _open_session_response(authenticate) -> JSONResponse:
+        """Abre a sessão com `authenticate(expires_at)` e devolve a resposta já com o cookie."""
+        expires = session_expires_at(settings.session_ttl_seconds, clock_wall)
+        principal, session_token = authenticate(expires)
+        _audit(principal.identity_id, "auth.web_login_ok", f"session:{principal.session_id}", "ok: local")
+        response = JSONResponse({
+            "status": "authorized",
+            "login": principal.login,
+            "must_change": accounts.must_change(principal.identity_id),
+        })
+        _apply_session_cookie(response, session_token)
+        return response
+
+    def _need_viewer(request: Request, tab: str, sector: str | None = None):
+        """Pessoa com a aba `tab` liberada no setor (ou de Desenvolvimento, que vê todos)."""
+        principal = _need_principal(request)
+        if isinstance(principal, JSONResponse):
+            return principal
+        try:
+            return access.require_tab(principal, tab, sector)
+        except (AuthenticationError, AuthorizationError):
+            return _json_error(403, "forbidden")
+
+    def _need_agent_reader(request: Request):
+        """(pessoa, setor): setor None para Desenvolvimento; o setor da pessoa para os demais."""
+        viewer = _need_viewer(request, "agentes")
+        if isinstance(viewer, JSONResponse):
+            return viewer
+        return viewer.principal, (None if viewer.developer else viewer.sector)
+
+    def _need_ticket_viewer(request: Request, sector: str | None):
+        viewer = _need_viewer(request, "chamados")
+        if isinstance(viewer, JSONResponse):
+            return viewer
+        if sector and sector != viewer.sector and not viewer.master:
+            return _json_error(403, "forbidden")
+        return viewer
 
     def _need_editor(request: Request) -> Principal | JSONResponse:
         principal = _need_principal(request)
@@ -410,11 +488,50 @@ def create_app(
         principal = _principal(request)
         if principal is None:
             return _json_error(401, "invalid_session")
+        profile = accounts.profile(principal.identity_id)
+        roles = roles_of(store, principal.identity_id)
+        developer = "owner" in roles or "editor" in roles
+        sector = profile["sector"]
         return {
             "login": principal.login,
             "identity": principal.identity_id,
-            "roles": roles_of(store, principal.identity_id),
+            "roles": roles,
+            "email": profile["email"],
+            "name": profile["name"],
+            "local": profile["local"],
+            "level": profile["level"],
+            "sector": sector,
+            "developer": developer,
+            "tabs": [] if developer or not sector else list(access.enabled_tabs(sector)),
+            "must_change": profile["must_change"],
+            "github": profile["github"],
         }
+
+    @app.post("/api/auth/github/link/start")
+    def api_github_link_start(request: Request):
+        principal = _need_editor(request)
+        if isinstance(principal, JSONResponse):
+            return principal
+        try:
+            body, browser_id, expires_in = _start_device()
+        except DeviceFlowError as exc:
+            return _json_error(400, exc.code)
+        response = JSONResponse(body)
+        response.set_cookie(DEVICE_COOKIE, browser_id, max_age=expires_in, **_cookie_kw(httponly=True))
+        return response
+
+    @app.get("/api/auth/github/link/status")
+    def api_github_link_status(request: Request):
+        principal = _need_editor(request)
+        if isinstance(principal, JSONResponse):
+            return principal
+        body, _none = _poll_device(request.cookies.get(DEVICE_COOKIE), link_to=principal)
+        response = JSONResponse(body)
+        if body.get("status") == "linked":
+            response.delete_cookie(
+                DEVICE_COOKIE, path="/", samesite="strict", httponly=True, secure=settings.cookie_secure,
+            )
+        return response
 
     @app.post("/api/auth/logout")
     def api_logout(request: Request):
@@ -491,6 +608,28 @@ def create_app(
         except DraftError as exc:
             return _draft_error(exc)
 
+    @app.get("/api/tasks/{task_id}/detail")
+    def api_task_detail(request: Request, task_id: str):
+        principal = _need_editor(request)
+        if isinstance(principal, JSONResponse):
+            return principal
+        try:
+            return panel.task_detail(principal, task_id)
+        except DraftError as exc:
+            return _draft_error(exc)
+
+    register_account_routes(
+        app,
+        accounts,
+        access,
+        json_error=_json_error,
+        current_principal=_principal,
+        need_owner=_need_owner,
+        open_session_response=_open_session_response,
+        client_ip=_client_ip,
+        audit=_audit,
+    )
+    register_ticket_routes(app, tickets, json_error=_json_error, need_ticket_viewer=_need_ticket_viewer)
     register_connection_routes(
         app,
         connections,
@@ -562,7 +701,7 @@ def create_app(
         json_error=_json_error,
         need_editor_or_owner=_need_editor_or_owner,
     )
-    register_area_routes(app, need_editor_or_owner=_need_editor_or_owner)
+    register_area_routes(app, need_principal=_need_principal)
     def _agent_config(principal: Principal, agent: dict) -> dict | None:
         """Configuração própria do agente. Hoje só o Radar de prioridades tem."""
         view = ai_settings.view(principal)
@@ -598,6 +737,7 @@ def create_app(
         agent_catalog,
         json_error=_json_error,
         need_editor_or_owner=_need_editor_or_owner,
+        need_agent_reader=_need_agent_reader,
         need_owner=_need_owner,
         agent_config=_agent_config,
         save_agent_config=_save_agent_config,

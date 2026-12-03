@@ -31,5 +31,11 @@ GRANT SELECT, INSERT ON agent_execution_events TO <PAPEL_APP>;
 GRANT SELECT, INSERT ON radar_reports TO <PAPEL_APP>;
 -- Configurações do painel (0022): o owner altera pela tela. Sem DELETE.
 GRANT SELECT, INSERT, UPDATE ON app_settings TO <PAPEL_APP>;
+-- Identidade local (0024, ADR-018): append-only; trocar senha, setor ou situação é linha nova.
+GRANT SELECT, INSERT ON local_accounts, local_credentials, local_credential_revocations, account_states, github_links, login_attempts TO <PAPEL_APP>;
+GRANT USAGE ON SEQUENCE account_states_seq_seq, github_links_seq_seq, login_attempts_seq_seq TO <PAPEL_APP>;
+-- Chamados e abas liberadas por setor (0025). Sem DELETE.
+GRANT SELECT, INSERT, UPDATE ON tickets, sector_area_access TO <PAPEL_APP>;
+GRANT USAGE ON SEQUENCE tickets_id_seq TO <PAPEL_APP>;
 -- Sem DELETE nas demais: projeto e repositório são desativados (active=0), nunca apagados.
 -- Sem UPDATE/DELETE/TRUNCATE em audit_log e sem ser dono de nenhuma tabela.

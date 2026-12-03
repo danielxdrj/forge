@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 
 SECTORS: tuple[tuple[str, str], ...] = (
     ("desenvolvimento", "Desenvolvimento"),
+    ("ti", "TI"),
     ("juridico", "Jurídico"),
     ("financeiro", "Financeiro"),
 )
@@ -197,6 +198,28 @@ PLANNED: tuple[PlannedAgent, ...] = (
         "relação ao mês anterior.",
         "Mensal", "regra+sonnet", "Não escreve", 7,
     ),
+    # ---- TI (propostas; podem mudar antes de ganhar conteúdo) ------------------------
+    PlannedAgent(
+        "triagem-chamados", "ti", "Triagem de chamados",
+        "Classifica o chamado novo e sugere a prioridade.",
+        "Quando um chamado chega na fila do TI, sugere categoria e prioridade e aponta chamados "
+        "parecidos já resolvidos. Quem decide é a pessoa do TI.",
+        "Chamado novo", "haiku", "Não escreve", 5,
+    ),
+    PlannedAgent(
+        "monitor-backups", "ti", "Monitor de backups",
+        "Avisa quando um backup falha ou atrasa.",
+        "Confere, em modo somente leitura, se os backups previstos rodaram e avisa o TI quando "
+        "algum falhou ou passou do horário. Não usa IA.",
+        "Agenda", "regra", "Não escreve", 5,
+    ),
+    PlannedAgent(
+        "inventario", "ti", "Inventário de equipamentos",
+        "Lista máquinas, licenças e o que vence.",
+        "Mantém a lista de equipamentos e licenças informada pelo TI e avisa o que está perto "
+        "de vencer. Não usa IA.",
+        "Agenda", "regra", "Não escreve", 5,
+    ),
     # ---- Comuns a todos os setores ---------------------------------------------------
     PlannedAgent(
         "triagem-email", COMMON, "Triagem de e-mail",
@@ -233,6 +256,11 @@ TABS: tuple[AreaTab, ...] = (
             ("triagem-email", "resumo-dia", "rascunho-resposta")),
     AreaTab("desenvolvimento", "notas", "Notas",
             "Hoje as notas ficam dentro de Investigação. Aqui terão uma tela própria, por setor.", 5),
+    AreaTab("ti", "email", "E-mail",
+            "Caixa do setor com triagem, resumo do dia e rascunhos de resposta.", 5,
+            ("triagem-email", "resumo-dia", "rascunho-resposta")),
+    AreaTab("ti", "notas", "Notas",
+            "Anotações do setor, separadas das de outros setores.", 5),
     AreaTab("juridico", "pecas", "Peças e modelos",
             "Peças, modelos e teses do escritório, com busca por assunto.", 6,
             ("pesquisa-base", "rascunho-peticao", "revisor-pecas")),
@@ -258,9 +286,37 @@ TABS: tuple[AreaTab, ...] = (
 )
 
 
+# Abas que um usuário de setor pode ter (orquestração de setores). Desenvolvimento não entra:
+# quem é master vê tudo. "chamados" e "agentes" existem de verdade; o resto está em TABS.
+SECTOR_TABS: dict[str, tuple[tuple[str, str], ...]] = {
+    "ti": (("chamados", "Chamados"), ("agentes", "Agentes"), ("email", "E-mail"), ("notas", "Notas")),
+    "juridico": (
+        ("chamados", "Chamados"), ("agentes", "Agentes"), ("pecas", "Peças"), ("prazos", "Prazos"),
+        ("email", "E-mail"), ("notas", "Notas"),
+    ),
+    "financeiro": (
+        ("chamados", "Chamados"), ("agentes", "Agentes"), ("contas", "Contas"),
+        ("relatorios", "Relatórios"), ("email", "E-mail"), ("notas", "Notas"),
+    ),
+}
+
+
+def sector_label(sector: str) -> str:
+    return dict(SECTORS).get(sector, sector)
+
+
+def planned_for(sector: str) -> list[PlannedAgent]:
+    """Agentes planejados de um setor (sem os comuns)."""
+    return [agent for agent in PLANNED if agent.sector == sector]
+
+
 def catalog() -> dict:
     """Visão pública do catálogo: setores, abas futuras e agentes planejados."""
     return {
+        "sector_tabs": {
+            sector: [{"id": tab, "label": label} for tab, label in tabs]
+            for sector, tabs in SECTOR_TABS.items()
+        },
         "sectors": [{"id": sid, "label": label} for sid, label in SECTORS],
         "common": COMMON,
         "engines": dict(ENGINES),
