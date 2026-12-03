@@ -467,7 +467,8 @@
       var form = { target: opts.targets.length === 1 ? opts.targets[0].id : "", system: "", item: "", title: "", description: "", error: "", busy: false };
       ui.openModal({
         title: "Abrir chamado",
-        subtitle: "Conte o que parou de funcionar. Quem recebe vê na hora.",
+        subtitle: (data.on_behalf ? "Em nome do setor " + data.sector_label + ". " : "") +
+          "Conte o que parou de funcionar. Quem recebe vê na hora.",
         build: function (body, close) {
           function paint() {
             body.replaceChildren();
@@ -533,7 +534,8 @@
                   form.error = "";
                   paint();
                   var res = await api("/api/tickets", { method: "POST", body: {
-                    target: form.target, system: form.system, item: form.item, title: form.title, description: form.description,
+                    origin: data.sector, target: form.target, system: form.system, item: form.item, title: form.title,
+                    description: form.description,
                   } });
                   form.busy = false;
                   if (!res.ok) {
@@ -559,7 +561,8 @@
       var sector = ticketSector();
       var label = SECTOR_LABELS[sector] || sector;
       var data = st.tickets.bySector[sector];
-      var receives = sector === "ti" || sector === "desenvolvimento";
+      // TI e Desenvolvimento recebem de todos; os demais só quando o Desenvolvimento abre para eles.
+      var receives = sector === "ti" || sector === "desenvolvimento" || Boolean(data && data.received.length);
       root.appendChild(ui.pageHeader(
         "Chamados · " + label,
         receives
