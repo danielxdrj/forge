@@ -976,3 +976,12 @@ def _gh_script(opts=None):
             return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"unknown")
         return subprocess.CompletedProcess(argv, 0, stdout=stdout.encode(), stderr=b"")
     return runner
+
+
+def test_today_follows_gh_and_is_not_frozen_at_startup(tmp_path):
+    repo, *_ = _people(tmp_path)
+    pinned = GhCli(runner=_gh_script(), today=date(2026, 11, 8))
+    assert DraftService(TaskService(repo), FakeLLM(), pinned).today == date(2026, 11, 8)
+    assert DraftService(TaskService(repo), FakeLLM(), pinned, today=date(2026, 1, 2)).today == date(2026, 1, 2)
+    live = DraftService(TaskService(repo), FakeLLM(), GhCli(runner=_gh_script()))
+    assert live._today is None and live.today == date.today()

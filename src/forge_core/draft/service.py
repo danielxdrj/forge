@@ -186,11 +186,18 @@ class DraftService:
         self.tasks = tasks
         self.provider = provider
         self.gh = gh
-        self.today = today or date.today()
+        self._today = today
         self.store = store
         self.graph_dir = Path(graph_dir) if graph_dir else None
         self.graph_prompt_max_nodes = graph_prompt_max_nodes
         self.graph_prompt_max_chars = graph_prompt_max_chars
+
+    @property
+    def today(self) -> date:
+        """Data fixada aqui, senão a do `gh`, senão o dia corrente (lido a cada uso)."""
+        if self._today:
+            return self._today
+        return getattr(self.gh, "today", None) or date.today()
 
     def generate(self, context: str, repo: str, principal: Principal, output: Path,
                  meta: dict, branch_prefix: str = "", board: dict | None = None) -> DraftResult:

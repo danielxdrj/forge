@@ -231,9 +231,14 @@ class GhCli:
         self._env = env
         self._runner = runner
         self.timeout = timeout
-        self.today = today or date.today()
+        self._today = today
         self.calls: list[list[str]] = []
         self.project_id: str | None = None
+
+    @property
+    def today(self) -> date:
+        """Data usada para achar a sprint atual; sem valor fixado, é o dia corrente."""
+        return self._today or date.today()
 
     def _env_os(self) -> dict[str, str]:
         return filter_env(self._env or os.environ, GH_ENV_ALLOW)
