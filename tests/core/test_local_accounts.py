@@ -230,6 +230,8 @@ def test_sector_user_reads_only_own_agents_and_changes_nothing(tmp_path):
     master, csrf = world.login(MASTER)
     mine = _agent(master, csrf, "fechamento", "juridico")
     other = _agent(master, csrf, "backups", "ti")
+    # Agentes não vem liberada por padrão: o master libera para o setor.
+    _post(master, csrf, "/api/sectors/access", {"sector": "juridico", "tab": "agentes", "enabled": True})
     user, ucsrf = world.login("juridico@forge.test")
     for url in ("/api/agents", "/api/agents?sector=ti"):
         names = [a["name"] for a in user.get(url, headers=HOST).json()["agents"]]
@@ -241,12 +243,30 @@ def test_sector_user_reads_only_own_agents_and_changes_nothing(tmp_path):
     assert _post(user, ucsrf, "/api/agents", {"name": "novo", "scope": "development"}).status_code == 403
 
 
-def test_master_revokes_tab_and_server_enforces_it(tmp_path):
+def test_sector_starts_with_only_chamados(tmp_path):
+    world = World(tmp_path)
+    world.add("ti@forge.test", "ti")
+    user, _ = world.login("ti@forge.test")
+    assert user.get("/api/auth/whoami", headers=HOST).json()["tabs"] == ["chamados"]
+    assert user.get("/api/tickets", headers=HOST).status_code == 200
+    assert user.get("/api/agents", headers=HOST).status_code == 403
+    master, _csrf = world.login(MASTER)
+    overview = master.get("/api/sectors/access", headers=HOST).json()
+    for sector in overview["sectors"]:
+        on = [t["id"] for t in sector["tabs"] if t["enabled"]]
+        assert on == ["chamados"], sector["id"]
+
+
+def test_master_grants_and_revokes_tab_and_server_enforces_it(tmp_path):
     world = World(tmp_path)
     world.add("juridico@forge.test", "juridico")
     master, csrf = world.login(MASTER)
     user, _ = world.login("juridico@forge.test")
+    assert "agentes" not in user.get("/api/auth/whoami", headers=HOST).json()["tabs"]
+    on = _post(master, csrf, "/api/sectors/access", {"sector": "juridico", "tab": "agentes", "enabled": True})
+    assert on.status_code == 200, on.text
     assert "agentes" in user.get("/api/auth/whoami", headers=HOST).json()["tabs"]
+    assert user.get("/api/agents", headers=HOST).status_code == 200
     off = _post(master, csrf, "/api/sectors/access", {"sector": "juridico", "tab": "agentes", "enabled": False})
     assert off.status_code == 200, off.text
     juridico = next(s for s in off.json()["sectors"] if s["id"] == "juridico")

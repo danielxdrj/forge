@@ -1128,6 +1128,8 @@ ul.pending { margin: var(--space-1) 0 var(--space-2); padding-left: var(--space-
 }
 .segmented-title { font-weight: 600; font-size: var(--text-md); color: var(--fg); }
 .segmented-sub { font-size: var(--text-sm); color: var(--muted); line-height: 1.35; }
+/* Destino do chamado: um cartão ocupa a linha toda; vários se dividem. */
+.ticket-targets { grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
 
 /* Prévia do pedido automático. */
 .request-preview {

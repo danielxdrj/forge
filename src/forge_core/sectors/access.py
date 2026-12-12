@@ -3,7 +3,8 @@
 - `master` (papel owner) vê e altera todos os setores.
 - Usuário de setor só vê as abas liberadas do próprio setor, e nunca altera agente.
 - As abas de cada setor ficam em `areas/catalog.py` (`SECTOR_TABS`). Sem linha em
-  `sector_area_access`, a aba está liberada; o master liga e desliga pela orquestração.
+  `sector_area_access`, vale o padrão: só `DEFAULT_TABS` (Chamados) fica liberada. O master
+  libera e retira as outras pela orquestração (decisão de 12/12/2026).
 """
 from __future__ import annotations
 
@@ -15,6 +16,9 @@ from ..auth.local import LocalAccounts
 from ..auth.store import AuthStore, Principal
 from ..errors import AuthorizationError, ForgeError
 from ..storage.sql import SqlRepository
+
+# Abas liberadas para um setor enquanto o master não decidir outra coisa.
+DEFAULT_TABS: frozenset[str] = frozenset({"chamados"})
 
 
 class SectorRuleError(ForgeError):
@@ -48,15 +52,20 @@ class SectorAccess:
         self._store = store
         self._accounts = accounts
 
-    def _disabled(self, sector: str) -> set[str]:
+    def _enabled_set(self, sector: str) -> set[str]:
+        """Abas liberadas: a escolha gravada pelo master ou, sem linha, o padrão `DEFAULT_TABS`."""
         rows = self._repo.fetch(
-            "SELECT tab FROM sector_area_access WHERE sector = ? AND enabled = 0", (sector,),
+            "SELECT tab, enabled FROM sector_area_access WHERE sector = ?", (sector,),
         )
-        return {row[0] for row in rows}
+        chosen = {row[0]: bool(row[1]) for row in rows}
+        return {
+            tab for tab, _label in SECTOR_TABS.get(sector, ())
+            if chosen.get(tab, tab in DEFAULT_TABS)
+        }
 
     def enabled_tabs(self, sector: str) -> tuple[str, ...]:
-        off = self._disabled(sector)
-        return tuple(tab for tab, _label in SECTOR_TABS.get(sector, ()) if tab not in off)
+        on = self._enabled_set(sector)
+        return tuple(tab for tab, _label in SECTOR_TABS.get(sector, ()) if tab in on)
 
     def viewer(self, principal: Principal) -> Viewer:
         self._store.require_session(principal)
@@ -89,12 +98,12 @@ class SectorAccess:
         for sector, _label in SECTORS:
             if sector not in SECTOR_TABS:
                 continue
-            off = self._disabled(sector)
+            on = self._enabled_set(sector)
             sectors.append({
                 "id": sector,
                 "label": sector_label(sector),
                 "tabs": [
-                    {"id": tab, "label": label, "enabled": tab not in off}
+                    {"id": tab, "label": label, "enabled": tab in on}
                     for tab, label in SECTOR_TABS[sector]
                 ],
             })
