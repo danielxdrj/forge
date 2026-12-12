@@ -71,13 +71,16 @@ Toda funcionalidade com IA segue estas regras, nesta ordem:
 
 ### 2.2 Design: responsivo e harmônico, sem cara de IA
 
-- Use o que já existe: tokens de `app.css` (espaço em passos de 4px, `--text-*`, `--radius*`),
-  Inter, temas claro e escuro, `pageHeader`, `cardHead`, `emptyState`, `table-wrap`,
-  `segmented`, `openModal` e sheet. Toda tela nova usa esses componentes.
+- Direção aprovada em 12/12/2026: [`design/plano-redesenho-frontend.md`](design/plano-redesenho-frontend.md)
+  ("forja"). Até os PRs R1–R13 entrarem, continue usando o que já existe: tokens de `app.css`
+  (espaço em passos de 4px, `--text-*`, `--radius*`), temas claro e escuro, `pageHeader`,
+  `cardHead`, `emptyState`, `table-wrap`, `segmented`, `openModal` e sheet. A fonte passa de Inter
+  para IBM Plex Sans + Plex Mono, e o fundo bege para neutros frios (aço), no PR R1.
 - Superfícies planas e bordas de 1px. **Sem** gradiente, brilho, vidro fosco ou sombra grande.
 - **Sem emoji** e sem ícone de "faísca" ou robô. Os ícones são de traço, 16px, no estilo dos
   atuais da sidebar.
-- Uma cor de destaque, a atual, usada só em ação principal e estado.
+- Uma cor de destaque, o vinho `#990000` da marca, usada só em ação principal e estado. O login
+  passa a usar a mesma marca do app (sem `#D40B12` nem gradiente).
 - O texto é curto, concreto e em português simples. Nada de "potencialize", "revolucione" ou
   "inteligente". Títulos em caixa de frase. Números com `tabular-nums`.
 - Prefira listas e tabelas a grades de cards iguais. "Em breve" é uma pill neutra, não um banner.
@@ -425,7 +428,11 @@ para argon2id, `argon2-cffi`.
   automações, só para o master.
 - [x] Tarefas em tabela que abre e fecha, com o corpo, as etiquetas e o responsável da issue
   lidos do GitHub só quando a linha é aberta (`GET /api/tasks/{id}/detail`).
-- [ ] Setor Cobrança (o próximo a entrar).
+- [x] Setor começa só com a aba Chamados; o master libera as outras em Orquestração de setores
+  (`sectors/access.py`, `DEFAULT_TABS`), em 12/12/2026.
+- [x] Setor Cobrança, com função da conta (gerente e subgerente abrem chamado) e Jurídico fora de
+  uso: PR C0 de [`design/plano-chamados.md`](design/plano-chamados.md), em 12/12/2026
+  (migration `0027_cobranca_job_role`).
 
 **Pronto quando:** dá para entrar com senha e 2FA, recuperar a senha por e-mail, o master
 convida e define setores, e os testes cobrem força bruta, token reutilizado e revogação.
@@ -551,12 +558,16 @@ convida e define setores, e os testes cobrem força bruta, token reutilizado e r
 | D-11 | Onde fica o servidor (máquina interna ou VPS), domínio e quem administra | Fase 3 |
 | D-12 | Preço, se o Forge for vendido: decidir depois da Fase 3, com o custo real por agente medido | — |
 | D-13 | Issues e commits em nome de cada dev: exige guardar um token do GitHub por pessoa, o que o ADR-014 proíbe hoje. Aceitar esse risco (com cofre) ou manter a conta da instalação? | autoria por dev |
-| D-14 | Destino dos chamados do TI além da fila no Forge (aviso por e-mail, prazo de atendimento, relatório)? | evolução dos chamados |
 
 ## 10. Registro de decisões
 
 | Data | Decisão |
 | --- | --- |
+| 2026-12-12 | Redesenho do front-end aprovado, com todas as apostas de [`design/plano-redesenho-frontend.md`](design/plano-redesenho-frontend.md): IBM Plex Sans + Plex Mono, neutros frios com o vinho da marca, seletor de área, login na marca do app, remoção do `frontend/` React. |
+| 2026-12-12 | Plano de chamados aprovado ([`design/plano-chamados.md`](design/plano-chamados.md)); responde a D-14: avisos dentro do Forge até a D-04, prazos por prioridade em horário útil, seis relatórios com CSV. |
+| 2026-12-12 | Setores em uso: Desenvolvimento, TI, Financeiro e Cobrança. Jurídico fica fora por enquanto. Financeiro: qualquer pessoa abre chamado (para TI e Dev); Cobrança: só gerente e subgerente; TI e Dev: qualquer pessoa abre para qualquer outro setor, e quem recebe responde. O Forge entra como sistema nos chamados para o Dev (issue em `danielxdrj/forge`). Colegas do setor veem os chamados do setor. |
+| 2026-12-12 | Prioridade do chamado em duas partes: quem pede escolhe a urgência dele; o setor que atende decide a prioridade de resolução. |
+| 2026-12-12 | Todo setor começa só com a aba Chamados; o master libera as demais em Configurações › Orquestração de setores. |
 | 2026-11-19 | Ordem das fases: áreas primeiro, depois Desenvolvimento, depois integrações. |
 | 2026-11-19 | O bot do GitHub será um GitHub App da empresa, não uma conta pessoal (alinhado ao ADR-007). |
 | 2026-11-19 | O Forge Bot responde em camadas (sem IA → Haiku → Sonnet) para não gastar tokens à toa. |

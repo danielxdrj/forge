@@ -20,7 +20,7 @@ from ..storage.sql import SqlRepository
 from .steps import ExecutionSteps, insert_steps, load_steps
 
 SCOPES = ("development", "company_system")
-SECTORS = ("desenvolvimento", "ti", "juridico", "financeiro")
+SECTORS = ("desenvolvimento", "ti", "juridico", "financeiro", "cobranca")
 STATUSES = ("active", "paused", "error")
 EXECUTION_STATUSES = ("ok", "error", "running")
 APPROVAL_DECISIONS = ("approved", "rejected")

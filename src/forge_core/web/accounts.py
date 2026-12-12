@@ -95,6 +95,7 @@ def register_account_routes(
                 name=body.get("name") or "",
                 sector=str(body.get("sector") or ""),
                 level=str(body.get("level") or "usuario"),
+                job_role=str(body.get("job_role") or "colaborador"),
                 password=body.get("password"),
             )
         except AccountError as exc:
@@ -116,6 +117,7 @@ def register_account_routes(
                 principal, identity_id,
                 sector=str(body["sector"]) if body.get("sector") else None,
                 active=bool(active) if isinstance(active, bool) else None,
+                job_role=str(body["job_role"]) if body.get("job_role") else None,
             )
         except AccountError as exc:
             return _account_error(exc)

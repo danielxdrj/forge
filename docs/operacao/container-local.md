@@ -105,8 +105,10 @@ permissões › Novo usuário** (e-mail, setor e uma senha provisória). No prim
 é obrigada a trocar a senha. "Redefinir senha" na mesma tela vale para quem esqueceu.
 
 - **Master** (só Desenvolvimento) vê e altera tudo.
-- **Usuário** vê só o próprio setor: abre chamados e acompanha as automações, sem alterar nada.
-- O que cada setor enxerga é ajustado em **Configurações › Orquestração de setores**.
+- **Usuário** vê só o próprio setor, sem alterar nada. Todo setor começa só com a aba
+  **Chamados**.
+- As outras abas (Agentes, E-mail, Notas…) são liberadas por setor em **Configurações ›
+  Orquestração de setores**.
 - A conta do GitHub de cada dev é ligada em **Configurações › GitHub › Conectar**. As issues
   continuam saindo pelo `gh` logado no container (seção acima).
 - Depois de 5 senhas erradas, a conta fica bloqueada por 15 minutos.

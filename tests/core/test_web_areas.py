@@ -39,7 +39,8 @@ def test_editor_reads_catalog(tmp_path):
     res = client.get("/api/areas", headers=HOST)
     assert res.status_code == 200
     data = res.json()
-    assert [s["id"] for s in data["sectors"]] == ["desenvolvimento", "ti", "juridico", "financeiro"]
+    assert [s["id"] for s in data["sectors"]] == ["desenvolvimento", "ti", "juridico", "financeiro", "cobranca"]
+    assert [s["id"] for s in data["sectors"] if s["active"]] == ["desenvolvimento", "ti", "financeiro", "cobranca"]
     assert {tab["id"] for tab in data["sector_tabs"]["ti"]} >= {"chamados", "agentes"}
     assert len(data["planned"]) == len(PLANNED)
     assert {"sector", "id", "label", "summary", "phase", "agents"} <= set(data["tabs"][0])
