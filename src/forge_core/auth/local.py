@@ -24,8 +24,13 @@ from ..errors import AuthenticationError, ForgeError
 from ..storage.sql import SqlRepository
 from .store import AuthStore, Principal
 
-SECTORS = ("desenvolvimento", "ti", "juridico", "financeiro")
+SECTORS = ("desenvolvimento", "ti", "juridico", "financeiro", "cobranca")
+# Setores fora de uso (decisão de 12/12/2026): não recebem conta nova nem mudança para eles.
+INACTIVE_SECTORS = frozenset({"juridico"})
 LEVELS = ("master", "usuario")
+# Função da pessoa no setor. Na Cobrança, só gerente e subgerente abrem chamado.
+JOB_ROLES = ("gerente", "subgerente", "colaborador")
+DEFAULT_JOB_ROLE = "colaborador"
 MIN_PASSWORD = 8
 MAX_PASSWORD = 128
 MAX_NAME = 120
@@ -114,14 +119,15 @@ class LocalAccounts:
     def _rows(self, sql: str, params: tuple, tx=None) -> list:
         return tx.execute(sql, params).fetchall() if tx is not None else self._repo.fetch(sql, params)
 
-    def _state(self, identity_id: str, tx=None) -> tuple[str, bool] | None:
+    def _state(self, identity_id: str, tx=None) -> tuple[str, bool, str] | None:
+        """Setor, situação e função da linha mais recente. Função vazia (conta antiga) = colaborador."""
         rows = self._rows(
-            "SELECT sector, active FROM account_states WHERE identity_id = ? ORDER BY seq DESC LIMIT 1",
+            "SELECT sector, active, job_role FROM account_states WHERE identity_id = ? ORDER BY seq DESC LIMIT 1",
             (identity_id,), tx,
         )
         if not rows:
             return None
-        return rows[0][0], bool(rows[0][1])
+        return rows[0][0], bool(rows[0][1]), rows[0][2] or DEFAULT_JOB_ROLE
 
     def level_of(self, identity_id: str) -> str:
         return "master" if self._store.has_role(identity_id, "owner") else "usuario"
@@ -134,6 +140,10 @@ class LocalAccounts:
         if self._store.has_role(identity_id, "owner") or self._store.has_role(identity_id, "editor"):
             return "desenvolvimento"
         return None
+
+    def job_role_of(self, identity_id: str) -> str:
+        state = self._state(identity_id)
+        return state[2] if state is not None else DEFAULT_JOB_ROLE
 
     def is_active(self, identity_id: str) -> bool:
         state = self._state(identity_id)
@@ -177,6 +187,7 @@ class LocalAccounts:
             "local": bool(rows),
             "level": self.level_of(identity_id),
             "sector": self.sector_of(identity_id),
+            "job_role": self.job_role_of(identity_id),
             "active": self.is_active(identity_id),
             "must_change": self.must_change(identity_id),
             "github": self.github_of(identity_id),
@@ -256,7 +267,7 @@ class LocalAccounts:
     # --- escrita ---
 
     def _insert_account(self, tx, actor: str, email: str, name: str, sector: str, level: str,
-                        password: str, must_change: bool) -> str:
+                        job_role: str, password: str, must_change: bool) -> str:
         identity_id = f"local:{uuid.uuid4().hex}"
         ts = self._clock()
         tx.execute(
@@ -273,8 +284,9 @@ class LocalAccounts:
             (uuid.uuid4().hex, identity_id, hash_password(password), 1 if must_change else 0, actor, ts),
         )
         tx.execute(
-            "INSERT INTO account_states (identity_id, sector, active, set_by, set_at) VALUES (?, ?, 1, ?, ?)",
-            (identity_id, sector, actor, ts),
+            "INSERT INTO account_states (identity_id, sector, active, set_by, set_at, job_role) "
+            "VALUES (?, ?, 1, ?, ?, ?)",
+            (identity_id, sector, actor, ts, job_role),
         )
         if level == "master":
             for role in ("owner", "editor"):
@@ -282,38 +294,45 @@ class LocalAccounts:
                     "INSERT INTO role_grants (identity_id, role, granted_by, granted_at) VALUES (?, ?, ?, ?)",
                     (identity_id, role, actor, ts),
                 )
-        tx.audit(actor, "account.create", f"identity:{identity_id}", f"ok: sector={sector} level={level}")
+        tx.audit(actor, "account.create", f"identity:{identity_id}", f"ok: sector={sector} level={level} job_role={job_role}")
         return identity_id
 
     @staticmethod
-    def _validated(email, name, sector, level, password) -> tuple[str, str, str, str, str]:
+    def _validated(email, name, sector, level, job_role, password) -> tuple[str, str, str, str, str, str]:
         email = normalize_email(email)
         name = str(name or "").strip()
         if len(name) > MAX_NAME:
             raise AccountError("invalid_name")
         if sector not in SECTORS:
             raise AccountError("invalid_sector")
+        if sector in INACTIVE_SECTORS:
+            raise AccountError("inactive_sector")
+        job_role = job_role or DEFAULT_JOB_ROLE
+        if job_role not in JOB_ROLES:
+            raise AccountError("invalid_job_role")
         if level not in LEVELS:
             raise AccountError("invalid_level")
         if level == "master" and sector != "desenvolvimento":
             raise AccountError("master_only_development")
-        return email, name, sector, level, _check_password(password, email)
+        return email, name, sector, level, job_role, _check_password(password, email)
 
     def _create(self, tx, actor: str, values: tuple, must_change: bool) -> str:
         if tx.execute("SELECT 1 FROM local_accounts WHERE email = ?", (values[0],)).fetchall():
             raise AccountError("email_taken")
         return self._insert_account(tx, actor, *values, must_change)
 
-    def create_account(self, owner: Principal, *, email, name="", sector, level="usuario", password) -> dict:
+    def create_account(self, owner: Principal, *, email, name="", sector, level="usuario",
+                       job_role=DEFAULT_JOB_ROLE, password) -> dict:
         """Conta nova pelo master. A senha é provisória: a pessoa troca no primeiro acesso."""
-        values = self._validated(email, name, sector, level, password)
+        values = self._validated(email, name, sector, level, job_role, password)
         with self._store.authorized(owner, "owner") as tx:
             identity_id = self._create(tx, owner.identity_id, values, must_change=True)
         return {"id": identity_id, **self.profile(identity_id)}
 
-    def create_from_cli(self, *, email, name="", sector="desenvolvimento", level="master", password) -> str:
+    def create_from_cli(self, *, email, name="", sector="desenvolvimento", level="master",
+                        job_role=DEFAULT_JOB_ROLE, password) -> str:
         """Só a CLI local chama: quem tem o terminal do container já controla a instalação (ADR-014)."""
-        values = self._validated(email, name, sector, level, password)
+        values = self._validated(email, name, sector, level, job_role, password)
         with self._repo.transaction() as tx:
             self._store.serialize_authorization(tx)
             return self._create(tx, "cli", values, must_change=False)
@@ -376,17 +395,23 @@ class LocalAccounts:
             raise AccountError("not_found")
 
     def set_state(self, owner: Principal, identity_id: str, *, sector: str | None = None,
-                  active: bool | None = None) -> dict:
-        """Muda setor e/ou situação. Desativar derruba as sessões. O último master não pode sair."""
+                  active: bool | None = None, job_role: str | None = None) -> dict:
+        """Muda setor, situação e/ou função. Desativar derruba as sessões. O último master não pode sair."""
         if sector is not None and sector not in SECTORS:
             raise AccountError("invalid_sector")
+        if job_role is not None and job_role not in JOB_ROLES:
+            raise AccountError("invalid_job_role")
         fallback = self.sector_of(identity_id) or "desenvolvimento"
         with self._store.authorized(owner, "owner") as tx:
             self._require_identity(tx, identity_id)
             state = self._state(identity_id, tx)
             cur_sector = state[0] if state else fallback
             cur_active = state[1] if state else True
+            cur_role = state[2] if state else DEFAULT_JOB_ROLE
             new_sector = sector or cur_sector
+            new_role = job_role or cur_role
+            if new_sector != cur_sector and new_sector in INACTIVE_SECTORS:
+                raise AccountError("inactive_sector")
             new_active = cur_active if active is None else bool(active)
             is_master = self._store._has_role_in_tx(tx, identity_id, "owner")
             if is_master and new_sector != "desenvolvimento":
@@ -397,14 +422,16 @@ class LocalAccounts:
                 if is_master and self._store._active_owner_count(tx) <= 1:
                     raise AccountError("last_master")
             tx.execute(
-                "INSERT INTO account_states (identity_id, sector, active, set_by, set_at) VALUES (?, ?, ?, ?, ?)",
-                (identity_id, new_sector, 1 if new_active else 0, owner.identity_id, self._clock()),
+                "INSERT INTO account_states (identity_id, sector, active, set_by, set_at, job_role) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (identity_id, new_sector, 1 if new_active else 0, owner.identity_id, self._clock(), new_role),
             )
-            if not new_active or new_sector != cur_sector:
+            # A função muda o que a pessoa pode fazer: a sessão aberta cai, como na troca de setor.
+            if not new_active or new_sector != cur_sector or new_role != cur_role:
                 self._store._revoke_identity_sessions_in_tx(tx, identity_id, owner.identity_id)
             tx.audit(
                 owner.identity_id, "account.state", f"identity:{identity_id}",
-                f"ok: sector={new_sector} active={new_active}",
+                f"ok: sector={new_sector} active={new_active} job_role={new_role}",
             )
         return {"id": identity_id, **self.profile(identity_id)}
 

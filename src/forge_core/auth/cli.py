@@ -137,7 +137,7 @@ def run(argv: list[str], env: Mapping[str, str] | None = None, transport: Transp
     u = sub.add_parser("user-create", help="cria conta local com e-mail e senha (pede a senha no terminal)")
     u.add_argument("--email", required=True)
     u.add_argument("--name", default="")
-    u.add_argument("--sector", default="desenvolvimento", choices=("desenvolvimento", "ti", "juridico", "financeiro"))
+    u.add_argument("--sector", default="desenvolvimento", choices=("desenvolvimento", "ti", "financeiro", "cobranca"))
     u.add_argument("--level", default="master", choices=("master", "usuario"))
     args = parser.parse_args(argv)
 

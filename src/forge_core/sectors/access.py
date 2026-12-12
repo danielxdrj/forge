@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from ..areas.catalog import SECTOR_TABS, SECTORS, sector_label
+from ..areas.catalog import SECTOR_TABS, active_sectors, sector_label
 from ..auth.local import LocalAccounts
 from ..auth.store import AuthStore, Principal
 from ..errors import AuthorizationError, ForgeError
@@ -36,6 +36,7 @@ class Viewer:
     master: bool
     developer: bool  # editor ou owner: trabalha na área de Desenvolvimento
     tabs: tuple[str, ...]
+    job_role: str = "colaborador"  # gerente, subgerente ou colaborador
 
     @property
     def identity_id(self) -> str:
@@ -76,7 +77,7 @@ class SectorAccess:
         developer = master or self._store.has_role(ident, "editor")
         sector = self._accounts.sector_of(ident)
         tabs = () if developer or sector is None else self.enabled_tabs(sector)
-        return Viewer(principal, sector, master, developer, tabs)
+        return Viewer(principal, sector, master, developer, tabs, self._accounts.job_role_of(ident))
 
     def require_tab(self, principal: Principal, tab: str, sector: str | None = None) -> Viewer:
         """Pessoa com acesso à aba `tab` do setor `sector` (padrão: o próprio setor).
@@ -95,7 +96,8 @@ class SectorAccess:
     def overview(self, owner: Principal) -> dict:
         self._store.require(owner, "owner")
         sectors = []
-        for sector, _label in SECTORS:
+        # Setor fora de uso (Jurídico) não aparece na orquestração.
+        for sector, _label in active_sectors():
             if sector not in SECTOR_TABS:
                 continue
             on = self._enabled_set(sector)

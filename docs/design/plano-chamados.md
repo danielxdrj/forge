@@ -10,7 +10,13 @@ destes planos:
 - o destino fica explícito na tela de chamados. O formulário mostra cada destino como opção, com uma
   linha do que aquele setor resolve; quando há um destino só, o botão e a seção de enviados dizem
   qual é ("Abrir chamado para o Desenvolvimento"). "O que deu ruim" só aparece para TI e
-  Desenvolvimento. Antes, o TI via um campo cinza bloqueado e parecia abrir chamado para ele mesmo.
+  Desenvolvimento. Antes, o TI via um campo cinza bloqueado e parecia abrir chamado para ele mesmo;
+- **PR C0 (feito):** setor Cobrança (`cobranca`) nos CHECKs (migration `0027_cobranca_job_role`),
+  no catálogo e na navegação; função da conta (`job_role` em `account_states`: gerente, subgerente ou
+  colaborador; conta antiga vale colaborador), escolhida em Usuários; na Cobrança, só gerente e
+  subgerente abrem chamado (`LEAD_ONLY` em `tickets/service.py`, 403 `lead_only`), e o resto do setor
+  acompanha; trocar a função derruba a sessão. Jurídico fora de uso (`INACTIVE_SECTORS`): sem conta
+  nova, fora da navegação, da orquestração e dos destinos; os dados antigos ficam no banco.
 
 Base: `main` em `bb817ed`.
 
@@ -426,7 +432,7 @@ antes, porque são quase todo backend.
 
 | PR | Escopo | Testes principais |
 | --- | --- | --- |
-| C0 | Setor Cobrança (`cobranca`) nos CHECKs, catálogo e navegação; função da conta (`gerente`, `subgerente`, `colaborador`) na tela de Usuários; regra "Cobrança só abre com gerente ou subgerente"; Jurídico marcado como fora de uso (sai da navegação, das contas novas e dos destinos) | Cobrança sem função certa recebe 403 ao abrir; Jurídico some dos destinos; contas e chamados antigos intactos |
+| C0 (feito) | Setor Cobrança (`cobranca`) nos CHECKs, catálogo e navegação; função da conta (`gerente`, `subgerente`, `colaborador`) na tela de Usuários; regra "Cobrança só abre com gerente ou subgerente"; Jurídico marcado como fora de uso (sai da navegação, das contas novas e dos destinos) | Cobrança sem função certa recebe 403 ao abrir; Jurídico some dos destinos; contas e chamados antigos intactos |
 | C1 | Migration `0028`: novas colunas, novas situações, `ticket_events` com evento `created` para os antigos; serviço grava eventos em toda mudança | migração em SQLite e Postgres; chamados antigos intactos; append-only |
 | C2 | Transições permitidas por papel (seção 4) + "aguardando solicitante" + confirmar/reabrir + fechamento automático | matriz de permissão; transição inválida recusada; volta automática ao responder |
 | C3 | Comentários e notas internas (API + histórico no detalhe, página `#<area>/chamados/<id>`) | nota interna nunca sai para quem pede; redação aplicada |

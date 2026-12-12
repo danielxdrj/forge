@@ -4,9 +4,12 @@
 - Destino `desenvolvimento`: quem abre escolhe o sistema; o dev recebe e clica em "Criar issue".
   Só então a issue nasce no repositório daquele sistema e entra no backlog (Project 13).
   Nada é escrito no GitHub sem esse clique (AGENTS.md).
-- Quem pode abrir para quem: Desenvolvimento e TI abrem para qualquer outro setor (o TI controla as
-  pendências dele com cada setor e pede ao Desenvolvimento, inclusive mudanças no Forge); os demais
-  setores abrem para o TI e para o Desenvolvimento.
+- Quem pode abrir para quem: Desenvolvimento e TI abrem para qualquer outro setor em uso (o TI
+  controla as pendências dele com cada setor e pede ao Desenvolvimento, inclusive mudanças no Forge);
+  os demais setores abrem para o TI e para o Desenvolvimento. Setor fora de uso (Jurídico) não é
+  destino nem origem de chamado novo.
+- Na Cobrança, só gerente e subgerente abrem chamado; o resto do setor acompanha (decisão de
+  12/12/2026). O master pode abrir em nome de qualquer setor em uso.
 - Só o setor de destino (ou o master) muda o status.
 """
 from __future__ import annotations
@@ -15,7 +18,7 @@ import os
 import tempfile
 from datetime import UTC, datetime
 
-from ..areas.catalog import SECTORS, planned_for, sector_label
+from ..areas.catalog import active_sectors, is_active, planned_for, sector_label
 from ..auth.store import AuthStore
 from ..draft.template import ASSIGNEE
 from ..errors import AuthorizationError, DraftError, ForgeError
@@ -38,6 +41,9 @@ SYSTEMS: dict[str, tuple[str, str]] = {
 }
 # Setores que abrem chamado para qualquer outro setor.
 OPEN_TO_ALL = ("desenvolvimento", "ti")
+# Setores em que só a gerência abre chamado, e as funções que contam como gerência.
+LEAD_ONLY = ("cobranca",)
+LEAD_ROLES = ("gerente", "subgerente")
 OTHER_ITEM = "Outro"
 MAX_TITLE = 160
 MAX_DESCRIPTION = 4000
@@ -62,8 +68,19 @@ def _now() -> str:
 def targets_for(sector: str | None) -> tuple[str, ...]:
     if sector in OPEN_TO_ALL:
         # Desenvolvimento e TI falam com qualquer outro setor.
-        return tuple(sid for sid, _label in SECTORS if sid != sector)
+        return tuple(sid for sid, _label in active_sectors() if sid != sector)
     return TARGETS if sector else ()
+
+
+def can_open_from(viewer: Viewer, origin: str | None) -> bool:
+    """A pessoa pode abrir chamado em nome de `origin`? (setor em uso; na Cobrança, só a gerência)."""
+    if not origin or not is_active(origin):
+        return False
+    if viewer.master:
+        return True
+    if origin != viewer.sector:
+        return False
+    return origin not in LEAD_ONLY or viewer.job_role in LEAD_ROLES
 
 
 def _view(row) -> dict:
@@ -109,7 +126,7 @@ class TicketService:
         """Setor em nome de quem o chamado é aberto: o da pessoa, ou outro se ela for master."""
         if not sector or sector == viewer.sector:
             return viewer.sector
-        if not viewer.master or sector not in dict(SECTORS):
+        if not viewer.master or not is_active(sector):
             raise AuthorizationError("forbidden")
         return sector
 
@@ -156,7 +173,8 @@ class TicketService:
             "received": received_views,
             "counts": counts,
             "can_handle": self._can_handle(viewer, sector),
-            "can_open": sector == viewer.sector or viewer.master,
+            "can_open": can_open_from(viewer, sector),
+            "lead_only": sector in LEAD_ONLY,
             "on_behalf": sector != viewer.sector,
             "options": self.options(viewer, sector),
         }
@@ -176,6 +194,8 @@ class TicketService:
         origin = self._origin(viewer, str(payload.get("origin") or "").strip() or None)
         if not origin:
             raise AuthorizationError("forbidden")
+        if not can_open_from(viewer, origin):
+            raise TicketError("lead_only" if origin in LEAD_ONLY else "sector_inactive")
         target = str(payload.get("target") or "").strip()
         if target not in targets_for(origin):
             raise TicketError("invalid_target")

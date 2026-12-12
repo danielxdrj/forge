@@ -3,7 +3,19 @@
 (function (global) {
   "use strict";
 
-  var SECTOR_LABELS = { desenvolvimento: "Desenvolvimento", ti: "TI", juridico: "Jurídico", financeiro: "Financeiro" };
+  var SECTOR_LABELS = {
+    desenvolvimento: "Desenvolvimento", ti: "TI", juridico: "Jurídico", financeiro: "Financeiro", cobranca: "Cobrança",
+  };
+  // Fora de uso (decisão de 12/12/2026): não aparece para conta nova nem como destino.
+  var INACTIVE_SECTORS = { juridico: true };
+  var JOB_ROLES = [["gerente", "Gerente"], ["subgerente", "Subgerente"], ["colaborador", "Colaborador"]];
+  // Artigo do nome do setor: "a Cobrança", "o TI".
+  function artigo(label) {
+    return label === "Cobrança" ? "a" : "o";
+  }
+  function aoA(label) {
+    return label === "Cobrança" ? "à" : "ao";
+  }
   // Uma linha para quem escolhe o destino saber o que cada setor resolve.
   var TARGET_HINTS = {
     ti: "Computador, acesso, impressora, rede ou e-mail.",
@@ -12,7 +24,7 @@
 
   // Destino sem dica própria: um setor que precisa fazer ou responder algo.
   function targetHint(t) {
-    return TARGET_HINTS[t.id] || "Pendência que o " + t.label + " precisa resolver ou responder.";
+    return TARGET_HINTS[t.id] || "Pendência que " + artigo(t.label) + " " + t.label + " precisa resolver ou responder.";
   }
   var STATUS = {
     aberto: ["status-warn", "Aberto"],
@@ -31,6 +43,10 @@
     email_taken: "Já existe uma conta com este e-mail.",
     invalid_sector: "Escolha o setor.",
     master_only_development: "Master é sempre do setor Desenvolvimento.",
+    inactive_sector: "Este setor não está em uso.",
+    invalid_job_role: "Escolha a função.",
+    lead_only: "Na Cobrança, só gerente e subgerente abrem chamado.",
+    sector_inactive: "Este setor não está em uso.",
     last_master: "Este é o único master. Promova outra pessoa antes.",
     cannot_change_self: "Você não pode alterar a própria conta aqui.",
     not_local: "Esta conta entra pelo GitHub e não tem senha no Forge.",
@@ -581,7 +597,7 @@
 
     // "Desenvolvimento" -> "para o Desenvolvimento". Todos os setores atuais pedem "o".
     function paraO(label) {
-      return "para o " + label;
+      return "para " + artigo(label) + " " + label;
     }
 
     // Destinos possíveis do setor olhado, por extenso: "para o Desenvolvimento" ou "para outros setores".
@@ -604,8 +620,10 @@
       root.appendChild(ui.pageHeader(
         "Chamados · " + label,
         receives
-          ? "Chamados que chegam ao " + label + " e os que o " + label + " abriu " + destinos(data) + "."
-          : "Peça ajuda ao TI ou ao Desenvolvimento e acompanhe a resposta.",
+          ? "Chamados que chegam " + aoA(label) + " " + label + " e os que " + artigo(label) + " " + label + " abriu " + destinos(data) + "."
+          : data && data.lead_only && !data.can_open
+            ? "Acompanhe os chamados que a gerência do setor abriu para o TI e o Desenvolvimento."
+            : "Peça ajuda ao TI ou ao Desenvolvimento e acompanhe a resposta.",
         data && data.can_open ? [el("button", {
           type: "button", class: "primary", text: openLabel(data), onClick: function () { openTicketModal(data); },
         })] : null,
@@ -616,6 +634,9 @@
       if (!data) {
         root.appendChild(el("section", { class: "card" }, [el("p", { class: "muted", text: st.tickets.error ? "" : "Carregando…" })]));
         return;
+      }
+      if (data.lead_only && !data.can_open) {
+        root.appendChild(el("p", { class: "setting-note", text: "Na " + label + ", só gerente e subgerente abrem chamado. Você acompanha os chamados do setor." }));
       }
       if (receives) {
         var c = data.counts;
@@ -647,11 +668,14 @@
       var targets = data.options.targets || [];
       var sentTitle = !receives
         ? "Chamados do setor"
-        : targets.length === 1 ? "Enviados ao " + targets[0].label : "Enviados a outros setores";
+        : targets.length === 1 ? "Enviados " + aoA(targets[0].label) + " " + targets[0].label : "Enviados a outros setores";
       var sent = el("section", { class: "card" }, [ui.cardHead(sentTitle, [ui.countLabel(data.sent.length)])]);
       sent.appendChild(data.sent.length
         ? ticketTable(data.sent, data, false)
-        : ui.emptyState("Nenhum chamado enviado", data.can_open ? "Use “" + openLabel(data) + "” quando precisar de ajuda." : "Este setor ainda não abriu chamados."));
+        : ui.emptyState("Nenhum chamado enviado", data.can_open
+          ? "Use “" + openLabel(data) + "” quando precisar de ajuda."
+          : data.lead_only ? "Quem abre chamado pelo setor é a gerência. Os chamados aparecem aqui."
+            : "Este setor ainda não abriu chamados."));
       root.appendChild(sent);
     }
 
@@ -702,15 +726,28 @@
         if (onlyDev && key !== "desenvolvimento") {
           return;
         }
-        var o = el("option", { value: key, text: SECTOR_LABELS[key] });
+        if (INACTIVE_SECTORS[key] && key !== selected) {
+          return;
+        }
+        var o = el("option", { value: key, text: SECTOR_LABELS[key] + (INACTIVE_SECTORS[key] ? " (fora de uso)" : "") });
         o.selected = key === selected;
         select.appendChild(o);
       });
       return select;
     }
 
+    function roleSelect(selected) {
+      var select = el("select", { "aria-label": "Função" });
+      JOB_ROLES.forEach(function (opt) {
+        var o = el("option", { value: opt[0], text: opt[1] });
+        o.selected = (selected || "colaborador") === opt[0];
+        select.appendChild(o);
+      });
+      return select;
+    }
+
     function openUserModal() {
-      var form = { name: "", email: "", sector: "ti", level: "usuario", error: "", busy: false };
+      var form = { name: "", email: "", sector: "ti", level: "usuario", job_role: "colaborador", error: "", busy: false };
       ui.openModal({
         title: "Novo usuário",
         subtitle: "A pessoa entra com a senha provisória e cria a própria no primeiro acesso.",
@@ -726,11 +763,13 @@
               level.appendChild(o);
             });
             var sector = sectorSelect(form.level === "master" ? "desenvolvimento" : form.sector, form.level === "master");
+            var role = roleSelect(form.job_role);
             var password = el("input", { type: "password", autocomplete: "new-password", minlength: "8" });
             function keep() {
               form.name = name.value;
               form.email = email.value;
               form.sector = sector.value;
+              form.job_role = role.value;
             }
             level.addEventListener("change", function () {
               keep();
@@ -740,6 +779,7 @@
             body.appendChild(errorLine(form.error) || document.createTextNode(""));
             body.appendChild(el("div", { class: "field-grid" }, [field("Nome", name), field("E-mail", email)]));
             body.appendChild(el("div", { class: "field-grid" }, [field("Nível", level), field("Setor", sector)]));
+            body.appendChild(field("Função", role, "Na Cobrança, só gerente e subgerente abrem chamado."));
             body.appendChild(field("Senha provisória", password, "Pelo menos 8 caracteres. Passe para a pessoa por um canal seguro."));
             body.appendChild(el("div", { class: "actions modal-actions" }, [
               el("button", {
@@ -752,7 +792,7 @@
                   form.error = "";
                   paint();
                   var res = await api("/api/users", { method: "POST", body: {
-                    name: form.name, email: form.email, sector: form.sector, level: form.level, password: secret,
+                    name: form.name, email: form.email, sector: form.sector, level: form.level, job_role: form.job_role, password: secret,
                   } });
                   form.busy = false;
                   if (!res.ok) {
@@ -821,7 +861,7 @@
       }
       var table = el("table", { class: "users-table" });
       table.appendChild(el("thead", null, [el("tr", null, [
-        el("th", { text: "Pessoa" }), el("th", { text: "Setor" }), el("th", { text: "Nível" }),
+        el("th", { text: "Pessoa" }), el("th", { text: "Setor" }), el("th", { text: "Função" }), el("th", { text: "Nível" }),
         el("th", { text: "Situação" }), el("th", { text: "", "aria-label": "Ações" }),
       ])]));
       var tbody = el("tbody");
@@ -833,6 +873,10 @@
         sector.disabled = master;
         sector.addEventListener("change", function () {
           userAction(path + "/state", { sector: sector.value }, "Setor alterado. A pessoa precisa entrar de novo.");
+        });
+        var role = roleSelect(user.job_role);
+        role.addEventListener("change", function () {
+          userAction(path + "/state", { job_role: role.value }, "Função alterada. A pessoa precisa entrar de novo.");
         });
         var level = el("select", { "aria-label": "Nível" });
         [["usuario", "Usuário"], ["master", "Master"]].forEach(function (opt) {
@@ -863,6 +907,7 @@
             el("span", { class: "user-sub", text: user.local ? user.email : "GitHub · " + user.login }),
           ]),
           el("td", { "data-label": "Setor" }, [sector]),
+          el("td", { "data-label": "Função" }, [role]),
           el("td", { "data-label": "Nível" }, [level]),
           el("td", { "data-label": "Situação" }, [el("span", {
             class: "status " + (user.active ? (user.must_change ? "status-warn" : "status-ok") : "status-muted"),

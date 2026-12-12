@@ -13,7 +13,11 @@ SECTORS: tuple[tuple[str, str], ...] = (
     ("ti", "TI"),
     ("juridico", "Jurídico"),
     ("financeiro", "Financeiro"),
+    ("cobranca", "Cobrança"),
 )
+# Setores fora de uso por decisão do responsável (12/12/2026): sem contas novas, fora da navegação,
+# da orquestração e da lista de destinos dos chamados. Os dados antigos continuam no banco.
+INACTIVE_SECTORS: frozenset[str] = frozenset({"juridico"})
 # Agentes "comuns" aparecem na aba Agentes de todos os setores.
 COMMON = "comum"
 
@@ -220,6 +224,14 @@ PLANNED: tuple[PlannedAgent, ...] = (
         "de vencer. Não usa IA.",
         "Agenda", "regra", "Não escreve", 5,
     ),
+    # ---- Cobrança (proposta; pode mudar antes de ganhar conteúdo) --------------------
+    PlannedAgent(
+        "resumo-chamados-cobranca", "cobranca", "Resumo dos chamados do setor",
+        "O que a Cobrança pediu e o que está esperando resposta dela.",
+        "Lista, uma vez por dia, os chamados abertos pela Cobrança e os que aguardam resposta do "
+        "setor, para a gerência acompanhar. Não usa IA.",
+        "Diário", "regra", "Não escreve", 5,
+    ),
     # ---- Comuns a todos os setores ---------------------------------------------------
     PlannedAgent(
         "triagem-email", COMMON, "Triagem de e-mail",
@@ -283,6 +295,11 @@ TABS: tuple[AreaTab, ...] = (
             ("triagem-email", "regua-cobranca", "rascunho-resposta")),
     AreaTab("financeiro", "notas", "Notas",
             "Anotações do setor, separadas das de outros setores.", 5),
+    AreaTab("cobranca", "email", "E-mail",
+            "Caixa do setor com triagem, resumo do dia e rascunhos de resposta.", 5,
+            ("triagem-email", "resumo-dia", "rascunho-resposta")),
+    AreaTab("cobranca", "notas", "Notas",
+            "Anotações do setor, separadas das de outros setores.", 5),
 )
 
 
@@ -298,7 +315,16 @@ SECTOR_TABS: dict[str, tuple[tuple[str, str], ...]] = {
         ("chamados", "Chamados"), ("agentes", "Agentes"), ("contas", "Contas"),
         ("relatorios", "Relatórios"), ("email", "E-mail"), ("notas", "Notas"),
     ),
+    "cobranca": (("chamados", "Chamados"), ("agentes", "Agentes"), ("email", "E-mail"), ("notas", "Notas")),
 }
+
+
+def is_active(sector: str) -> bool:
+    return sector in dict(SECTORS) and sector not in INACTIVE_SECTORS
+
+
+def active_sectors() -> tuple[tuple[str, str], ...]:
+    return tuple((sid, label) for sid, label in SECTORS if sid not in INACTIVE_SECTORS)
 
 
 def sector_label(sector: str) -> str:
@@ -317,7 +343,7 @@ def catalog() -> dict:
             sector: [{"id": tab, "label": label} for tab, label in tabs]
             for sector, tabs in SECTOR_TABS.items()
         },
-        "sectors": [{"id": sid, "label": label} for sid, label in SECTORS],
+        "sectors": [{"id": sid, "label": label, "active": is_active(sid)} for sid, label in SECTORS],
         "common": COMMON,
         "engines": dict(ENGINES),
         "tabs": [asdict(tab) for tab in TABS],

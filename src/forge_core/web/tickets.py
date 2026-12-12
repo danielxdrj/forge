@@ -14,7 +14,7 @@ def register_ticket_routes(app: FastAPI, tickets: TicketService, *, json_error, 
     """`need_ticket_viewer(request, sector)` devolve o `Viewer` com a aba Chamados liberada."""
 
     def _rule(exc: TicketError) -> JSONResponse:
-        status = {"not_found": 404, "issue_exists": 409}.get(exc.code, 400)
+        status = {"not_found": 404, "issue_exists": 409, "lead_only": 403, "sector_inactive": 403}.get(exc.code, 400)
         return json_error(status, exc.code)
 
     def _draft(exc: DraftError) -> JSONResponse:

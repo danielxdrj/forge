@@ -430,8 +430,9 @@ para argon2id, `argon2-cffi`.
   lidos do GitHub só quando a linha é aberta (`GET /api/tasks/{id}/detail`).
 - [x] Setor começa só com a aba Chamados; o master libera as outras em Orquestração de setores
   (`sectors/access.py`, `DEFAULT_TABS`), em 12/12/2026.
-- [ ] Setor Cobrança, com função da conta (gerente e subgerente abrem chamado) e Jurídico fora de
-  uso: PR C0 de [`design/plano-chamados.md`](design/plano-chamados.md).
+- [x] Setor Cobrança, com função da conta (gerente e subgerente abrem chamado) e Jurídico fora de
+  uso: PR C0 de [`design/plano-chamados.md`](design/plano-chamados.md), em 12/12/2026
+  (migration `0027_cobranca_job_role`).
 
 **Pronto quando:** dá para entrar com senha e 2FA, recuperar a senha por e-mail, o master
 convida e define setores, e os testes cobrem força bruta, token reutilizado e revogação.
