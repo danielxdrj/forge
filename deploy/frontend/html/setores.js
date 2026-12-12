@@ -7,8 +7,13 @@
   // Uma linha para quem escolhe o destino saber o que cada setor resolve.
   var TARGET_HINTS = {
     ti: "Computador, acesso, impressora, rede ou e-mail.",
-    desenvolvimento: "Erro ou melhoria nos sistemas FEB, COB ou Gestão.",
+    desenvolvimento: "Erro ou melhoria nos sistemas FEB, COB, Gestão ou no Forge.",
   };
+
+  // Destino sem dica própria: um setor que precisa fazer ou responder algo.
+  function targetHint(t) {
+    return TARGET_HINTS[t.id] || "Pendência que o " + t.label + " precisa resolver ou responder.";
+  }
   var STATUS = {
     aberto: ["status-warn", "Aberto"],
     em_andamento: ["status-ok", "Em andamento"],
@@ -474,7 +479,7 @@
       ui.openModal({
         title: single ? "Abrir chamado " + paraO(single.label) : "Abrir chamado",
         subtitle: (data.on_behalf ? "Em nome do setor " : "Do setor ") + data.sector_label + ". " +
-          "Conte o que parou de funcionar. Quem recebe vê na hora.",
+          "Conte o que precisa ser feito. Quem recebe vê na hora.",
         build: function (body, close) {
           function paint() {
             body.replaceChildren();
@@ -489,12 +494,13 @@
                     if (!active) {
                       keep();
                       form.target = t.id;
+                      form.error = "";
                       paint();
                     }
                   },
                 }, [
                   el("span", { class: "segmented-title", text: t.label }),
-                  TARGET_HINTS[t.id] ? el("span", { class: "segmented-sub", text: TARGET_HINTS[t.id] }) : null,
+                  el("span", { class: "segmented-sub", text: targetHint(t) }),
                 ]);
               }));
             var system = el("select");
@@ -529,7 +535,10 @@
             if (form.target === "desenvolvimento") {
               body.appendChild(field("Sistema", system, "A issue será criada no repositório deste sistema."));
             }
-            body.appendChild(field("O que deu ruim", item, "A automação ou a parte do sistema com problema."));
+            // "O que deu ruim" só faz sentido para quem resolve problema (TI e Desenvolvimento).
+            if (form.target === "ti" || form.target === "desenvolvimento") {
+              body.appendChild(field("O que deu ruim", item, "A automação ou a parte do sistema com problema."));
+            }
             body.appendChild(field("Título", title));
             body.appendChild(field("Descrição", description, "Não cole senhas nem tokens aqui."));
             body.appendChild(el("div", { class: "actions modal-actions" }, [

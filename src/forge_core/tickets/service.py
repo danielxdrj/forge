@@ -4,8 +4,9 @@
 - Destino `desenvolvimento`: quem abre escolhe o sistema; o dev recebe e clica em "Criar issue".
   Só então a issue nasce no repositório daquele sistema e entra no backlog (Project 13).
   Nada é escrito no GitHub sem esse clique (AGENTS.md).
-- Quem pode abrir para quem: Desenvolvimento abre para qualquer setor; TI abre para o Desenvolvimento;
-  os demais setores abrem para os dois.
+- Quem pode abrir para quem: Desenvolvimento e TI abrem para qualquer outro setor (o TI controla as
+  pendências dele com cada setor e pede ao Desenvolvimento, inclusive mudanças no Forge); os demais
+  setores abrem para o TI e para o Desenvolvimento.
 - Só o setor de destino (ou o master) muda o status.
 """
 from __future__ import annotations
@@ -26,12 +27,17 @@ from ..storage.sql import SqlRepository
 TARGETS = ("ti", "desenvolvimento")
 STATUSES = ("aberto", "em_andamento", "resolvido", "sem_acao", "nao_era_problema")
 OPEN_STATUSES = ("aberto", "em_andamento")
-# Sistema escolhido por quem abre o chamado -> repositório onde a issue é criada.
+# Repositório do próprio Forge (fora da organização dos sistemas da empresa).
+FORGE_REPO = "danielxdrj/forge"
+# Sistema escolhido por quem abre o chamado -> repositório (dono/nome) onde a issue é criada.
 SYSTEMS: dict[str, tuple[str, str]] = {
-    "feb": ("Sistema FEB", "sistema-feb-monolith"),
-    "cob": ("Sistema COB (Cobrança)", "sistema-cobranca-monolith"),
-    "gestao": ("Sistema Gestão", "sistema-gestao-monolith"),
+    "feb": ("Sistema FEB", f"{ORG}/sistema-feb-monolith"),
+    "cob": ("Sistema COB (Cobrança)", f"{ORG}/sistema-cobranca-monolith"),
+    "gestao": ("Sistema Gestão", f"{ORG}/sistema-gestao-monolith"),
+    "forge": ("Forge", FORGE_REPO),
 }
+# Setores que abrem chamado para qualquer outro setor.
+OPEN_TO_ALL = ("desenvolvimento", "ti")
 OTHER_ITEM = "Outro"
 MAX_TITLE = 160
 MAX_DESCRIPTION = 4000
@@ -54,11 +60,9 @@ def _now() -> str:
 
 
 def targets_for(sector: str | None) -> tuple[str, ...]:
-    if sector == "desenvolvimento":
-        # O Desenvolvimento fala com qualquer setor.
-        return tuple(sid for sid, _label in SECTORS if sid != "desenvolvimento")
-    if sector == "ti":
-        return ("desenvolvimento",)
+    if sector in OPEN_TO_ALL:
+        # Desenvolvimento e TI falam com qualquer outro setor.
+        return tuple(sid for sid, _label in SECTORS if sid != sector)
     return TARGETS if sector else ()
 
 
@@ -233,7 +237,7 @@ class TicketService:
             raise TicketError("invalid_system")
         if self._gh is None:
             raise DraftError("gh_missing")
-        repo = f"{ORG}/{SYSTEMS[ticket['system']][1]}"
+        repo = SYSTEMS[ticket["system"]][1]
         body = self._issue_body(ticket)
         fd, path = tempfile.mkstemp(prefix="forge-chamado-", suffix=".md")
         try:

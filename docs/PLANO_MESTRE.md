@@ -564,7 +564,7 @@ convida e define setores, e os testes cobrem força bruta, token reutilizado e r
 | --- | --- |
 | 2026-12-12 | Redesenho do front-end aprovado, com todas as apostas de [`design/plano-redesenho-frontend.md`](design/plano-redesenho-frontend.md): IBM Plex Sans + Plex Mono, neutros frios com o vinho da marca, seletor de área, login na marca do app, remoção do `frontend/` React. |
 | 2026-12-12 | Plano de chamados aprovado ([`design/plano-chamados.md`](design/plano-chamados.md)); responde a D-14: avisos dentro do Forge até a D-04, prazos por prioridade em horário útil, seis relatórios com CSV. |
-| 2026-12-12 | Setores em uso: Desenvolvimento, TI, Financeiro e Cobrança. Jurídico fica fora por enquanto. Financeiro e TI: qualquer pessoa abre chamado; Cobrança: só gerente e subgerente; qualquer dev abre e responde; o Dev também abre para o TI. Colegas do setor veem os chamados do setor. |
+| 2026-12-12 | Setores em uso: Desenvolvimento, TI, Financeiro e Cobrança. Jurídico fica fora por enquanto. Financeiro: qualquer pessoa abre chamado (para TI e Dev); Cobrança: só gerente e subgerente; TI e Dev: qualquer pessoa abre para qualquer outro setor, e quem recebe responde. O Forge entra como sistema nos chamados para o Dev (issue em `danielxdrj/forge`). Colegas do setor veem os chamados do setor. |
 | 2026-12-12 | Prioridade do chamado em duas partes: quem pede escolhe a urgência dele; o setor que atende decide a prioridade de resolução. |
 | 2026-12-12 | Todo setor começa só com a aba Chamados; o master libera as demais em Configurações › Orquestração de setores. |
 | 2026-11-19 | Ordem das fases: áreas primeiro, depois Desenvolvimento, depois integrações. |

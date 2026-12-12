@@ -3,10 +3,14 @@
 Estado: **aprovado em 12/12/2026**, com as decisões abaixo. Implementado até agora, no mesmo PR
 destes planos:
 - o padrão de abas por setor (decisão 7);
-- o destino explícito na tela de chamados: o botão diz para quem vai ("Abrir chamado para o
-  Desenvolvimento" no TI), o formulário mostra o destino como opção marcada com uma linha do que
-  aquele setor resolve, e a seção de enviados diz o destino ("Enviados ao Desenvolvimento"). Antes, o
-  TI via um campo cinza bloqueado e parecia abrir chamado para ele mesmo.
+- TI abre chamado para qualquer outro setor, como o Desenvolvimento já fazia (`OPEN_TO_ALL` em
+  `tickets/service.py`). O setor que recebe muda a situação;
+- **Forge** entra na lista de sistemas dos chamados para o Desenvolvimento; a issue nasce em
+  `danielxdrj/forge` (`SYSTEMS` passa a guardar dono/nome do repositório);
+- o destino fica explícito na tela de chamados. O formulário mostra cada destino como opção, com uma
+  linha do que aquele setor resolve; quando há um destino só, o botão e a seção de enviados dizem
+  qual é ("Abrir chamado para o Desenvolvimento"). "O que deu ruim" só aparece para TI e
+  Desenvolvimento. Antes, o TI via um campo cinza bloqueado e parecia abrir chamado para ele mesmo.
 
 Base: `main` em `bb817ed`.
 
@@ -17,7 +21,9 @@ Do responsável:
 1. **Setores em uso agora:** Financeiro, Cobrança e TI, além do Desenvolvimento. Jurídico e os demais
    ficam fora por enquanto: sem contas, fora da navegação e fora da lista de destinos.
 2. **Quem abre:** Financeiro, qualquer pessoa; **Cobrança, só gerente e subgerente**; TI, qualquer
-   pessoa (para o Desenvolvimento); Desenvolvimento, qualquer pessoa (inclusive para o TI).
+   pessoa, **para qualquer outro setor** (controla as pendências do TI com cada setor, como Cobrança
+   e Financeiro, e pede ao Desenvolvimento, inclusive mudanças no Forge); Desenvolvimento, qualquer
+   pessoa, para qualquer outro setor.
 3. **Quem responde:** no Desenvolvimento, qualquer dev; no TI, qualquer pessoa do TI.
 4. **Colegas do setor veem e comentam** os chamados do setor.
 5. **Prioridade em duas partes:** quem pede escolhe a urgência dele (prioridade pedida); o setor que
@@ -157,8 +163,9 @@ Regras:
 | --- | --- |
 | TI | Acesso e senha · Computador e periféricos · Impressora · Rede e internet · E-mail · Programa ou licença · Outro |
 | Desenvolvimento | Erro no sistema · Melhoria · Relatório ou dado · Acesso ao sistema · Automação do Forge · Outro |
+| Outros setores (pedido do TI ou do Dev) | Pendência · Devolução de equipamento · Informação · Outro |
 
-O "Sistema" (FEB, COB, Gestão) continua obrigatório quando o destino é Dev. O "O que deu ruim"
+O "Sistema" (FEB, COB, Gestão ou Forge) continua obrigatório quando o destino é Dev. O "O que deu ruim"
 (automação do setor) vira a categoria "Automação do Forge" + o item.
 
 **Prioridade (decidido em 12/12/2026).** São duas, e as duas aparecem no chamado:
@@ -443,7 +450,7 @@ conforme "o restante você pode decidir".
 
 | # | Tema | Decisão |
 | --- | --- | --- |
-| 1 | Quem abre e quem atende | Financeiro e TI: qualquer pessoa; Cobrança: gerente e subgerente; Dev: qualquer dev abre e responde; TI responde o que chega ao TI |
+| 1 | Quem abre e quem atende | Financeiro: qualquer pessoa, para TI e Dev; Cobrança: gerente e subgerente, para TI e Dev; TI e Dev: qualquer pessoa, para qualquer outro setor; quem recebe responde |
 | 2 | Colegas veem | Sim, todo o setor vê e comenta |
 | 3 | Categorias | Listas da seção 5, em código, editadas por PR. Trocar pelas reais quando o TI e o Dev revisarem |
 | 4 | Prioridade | Duas: pedida (quem abre) e de resolução (quem atende) |

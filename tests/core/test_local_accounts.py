@@ -296,8 +296,11 @@ def test_ticket_targets_by_sector(tmp_path):
     assert to_jur.status_code == 200 and to_jur.json()["target"] == "juridico"
     # Jurídico não abre para o Financeiro.
     assert _post(jur, jcsrf, "/api/tickets", {**base, "target": "financeiro"}).status_code == 400
-    # TI abre só para o Desenvolvimento, e precisa dizer o sistema.
+    # TI abre para qualquer outro setor (pendências dele com cada um), menos para si mesmo.
     assert _post(ti, tcsrf, "/api/tickets", {**base, "target": "ti"}).status_code == 400
+    ti_to_fin = _post(ti, tcsrf, "/api/tickets", {**base, "target": "financeiro"})
+    assert ti_to_fin.status_code == 200 and ti_to_fin.json()["system"] == ""
+    # Para o Desenvolvimento, precisa dizer o sistema.
     no_system = _post(ti, tcsrf, "/api/tickets", to_dev)
     assert no_system.status_code == 400 and no_system.json()["error"] == "invalid_system"
     assert _post(ti, tcsrf, "/api/tickets", {**to_dev, "system": "gestao"}).status_code == 200
@@ -316,7 +319,9 @@ def test_ticket_targets_by_sector(tmp_path):
     assert [t["id"] for t in jur_board["options"]["targets"]] == ["ti", "desenvolvimento"]
     assert jur.get("/api/tickets?sector=ti", headers=HOST).status_code == 403
     ti_board = ti.get("/api/tickets", headers=HOST).json()
-    assert len(ti_board["received"]) == 2 and ti_board["can_handle"] is True and len(ti_board["sent"]) == 1
+    assert len(ti_board["received"]) == 2 and ti_board["can_handle"] is True and len(ti_board["sent"]) == 2
+    assert [t["id"] for t in ti_board["options"]["targets"]] == ["desenvolvimento", "juridico", "financeiro"]
+    assert "forge" in [s["id"] for s in ti_board["options"]["systems"]]
     dev_board = master.get("/api/tickets", headers=HOST).json()
     assert len(dev_board["received"]) == 2 and dev_board["counts"]["aberto"] == 2
     assert master.get("/api/tickets?sector=juridico", headers=HOST).status_code == 200
@@ -333,7 +338,7 @@ def test_master_opens_ticket_on_behalf_of_sector(tmp_path):
     assert board["can_open"] is True
     assert [t["id"] for t in board["options"]["targets"]] == ["ti", "desenvolvimento"]
     ti_board = master.get("/api/tickets?sector=ti", headers=HOST).json()
-    assert [t["id"] for t in ti_board["options"]["targets"]] == ["desenvolvimento"]
+    assert [t["id"] for t in ti_board["options"]["targets"]] == ["desenvolvimento", "juridico", "financeiro"]
 
     # Vale a regra do setor de origem, não a do master.
     sent = _post(master, mcsrf, "/api/tickets", {**base, "origin": "financeiro", "target": "desenvolvimento", "system": "feb"})
@@ -392,6 +397,21 @@ def test_issue_is_created_only_by_dev_click_in_the_system_repo(tmp_path):
     assert again.status_code == 409 and len(world.gh.created) == 1
     actions = [row[0] for row in world.repo.fetch("SELECT action FROM audit_log WHERE action LIKE 'ticket.%'")]
     assert {"ticket.create", "ticket.issue"} <= set(actions)
+
+
+def test_ti_asks_dev_to_change_the_forge(tmp_path):
+    world = World(tmp_path)
+    world.add("ti@forge.test", "ti")
+    ti, tcsrf = world.login("ti@forge.test")
+    ticket = _post(ti, tcsrf, "/api/tickets", {
+        "title": "Aba de inventário no Forge", "target": "desenvolvimento", "system": "forge",
+    })
+    assert ticket.status_code == 200 and ticket.json()["system_label"] == "Forge"
+    assert world.gh.created == []
+    master, mcsrf = world.login(MASTER)
+    data = _post(master, mcsrf, f"/api/tickets/{ticket.json()['id']}/issue").json()
+    assert world.gh.created == [("danielxdrj/forge", "Aba de inventário no Forge")]
+    assert data["issue_repo"] == "danielxdrj/forge"
 
 
 def test_issue_survives_backlog_failure(tmp_path):
