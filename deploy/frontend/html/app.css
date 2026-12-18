@@ -2676,6 +2676,12 @@ body.auth-open #app > .banner { margin: var(--space-4); }
 .users-table select { width: auto; min-width: 7.5rem; height: var(--control-h-sm); }
 .users-table .cell-actions { white-space: nowrap; text-align: right; }
 .user-sub { display: block; color: var(--muted); font-size: var(--text-xs); margin-top: 2px; }
+.users-table .cell-areas { max-width: 16rem; }
+.users-table .cell-areas .user-areas { display: block; color: var(--fg-2); font-size: var(--text-sm); }
+.areas-pick { display: grid; gap: var(--space-2); }
+.areas-default, .areas-item { display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+.areas-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: var(--space-2) var(--space-4); }
+.areas-item input:disabled + span { color: var(--muted); }
 .row-off td { color: var(--muted); }
 .row-off .cell-strong { color: var(--muted); }
 

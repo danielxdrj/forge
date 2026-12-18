@@ -379,14 +379,30 @@ def create_app(
             return _json_error(403, "forbidden")
         return viewer
 
-    def _need_editor(request: Request) -> Principal | JSONResponse:
+    def _tab_denied(principal: Principal, tabs: tuple[str, ...] | None) -> bool:
+        """Usuário de Desenvolvimento (ex.: dev júnior) tem o papel editor, mas só usa as abas dele.
+
+        `tabs=None`: rota de conta, liberada para qualquer pessoa de Desenvolvimento.
+        """
+        if tabs is None or accounts.level_of(principal.identity_id) != "usuario":
+            return False
+        mine = accounts.effective_tabs(principal.identity_id)
+        if any(tab in mine for tab in tabs):
+            return False
+        _audit(principal.identity_id, "auth.denied", "tab:desenvolvimento/" + "|".join(tabs or ("-",)), "error: forbidden")
+        return True
+
+    def _need_editor(request: Request, *tabs: str, any_tab: bool = False) -> Principal | JSONResponse:
         principal = _need_principal(request)
         if isinstance(principal, JSONResponse):
             return principal
         try:
-            return require_editor(store, principal)
+            principal = require_editor(store, principal)
         except AuthorizationError:
             return _json_error(403, "forbidden")
+        if _tab_denied(principal, None if any_tab else tabs):
+            return _json_error(403, "forbidden")
+        return principal
 
     def _need_owner(request: Request) -> Principal | JSONResponse:
         principal = _need_principal(request)
@@ -397,22 +413,24 @@ def create_app(
         except AuthorizationError:
             return _json_error(403, "forbidden")
 
-    def _need_connection_reader(request: Request) -> Principal | JSONResponse:
-        principal = _need_principal(request)
-        if isinstance(principal, JSONResponse):
-            return principal
-        if store.has_role(principal.identity_id, "editor") or store.has_role(principal.identity_id, "owner"):
-            return principal
-        return _json_error(403, "forbidden")
-
-    def _need_editor_or_owner(request: Request) -> Principal | JSONResponse:
+    def _need_editor_or_owner(request: Request, *tabs: str) -> Principal | JSONResponse:
+        """Pessoa de Desenvolvimento. Sem `tabs`, o usuário de Desenvolvimento fica de fora."""
         principal = _need_principal(request)
         if isinstance(principal, JSONResponse):
             return principal
         ident = principal.identity_id
-        if store.has_role(ident, "editor") or store.has_role(ident, "owner"):
-            return principal
-        return _json_error(403, "forbidden")
+        if not (store.has_role(ident, "editor") or store.has_role(ident, "owner")):
+            return _json_error(403, "forbidden")
+        if _tab_denied(principal, tabs):
+            return _json_error(403, "forbidden")
+        return principal
+
+    def _dev_tabs(*tabs: str):
+        """Guarda de um grupo de rotas: libera o usuário de Desenvolvimento que tem uma destas abas."""
+        return lambda request: _need_editor_or_owner(request, *tabs)
+
+    # A tela de Investigação lista as conexões para escolher a fonte.
+    _need_connection_reader = _dev_tabs("investigacao")
 
     @app.middleware("http")
     async def _secure(request: Request, call_next):
@@ -490,8 +508,11 @@ def create_app(
             return _json_error(401, "invalid_session")
         profile = accounts.profile(principal.identity_id)
         roles = roles_of(store, principal.identity_id)
-        developer = "owner" in roles or "editor" in roles
-        sector = profile["sector"]
+        try:
+            viewer = access.viewer(principal)
+        except (AuthenticationError, AuthorizationError):
+            viewer = None
+        developer = bool(viewer and viewer.developer)
         return {
             "login": principal.login,
             "identity": principal.identity_id,
@@ -500,16 +521,17 @@ def create_app(
             "name": profile["name"],
             "local": profile["local"],
             "level": profile["level"],
-            "sector": sector,
+            "sector": profile["sector"],
             "developer": developer,
-            "tabs": [] if developer or not sector else list(access.enabled_tabs(sector)),
+            "tabs": list(viewer.tabs) if viewer and not developer else [],
+            "manages_users": bool(viewer and viewer.manages_users),
             "must_change": profile["must_change"],
             "github": profile["github"],
         }
 
     @app.post("/api/auth/github/link/start")
     def api_github_link_start(request: Request):
-        principal = _need_editor(request)
+        principal = _need_editor(request, any_tab=True)
         if isinstance(principal, JSONResponse):
             return principal
         try:
@@ -522,7 +544,7 @@ def create_app(
 
     @app.get("/api/auth/github/link/status")
     def api_github_link_status(request: Request):
-        principal = _need_editor(request)
+        principal = _need_editor(request, any_tab=True)
         if isinstance(principal, JSONResponse):
             return principal
         body, _none = _poll_device(request.cookies.get(DEVICE_COOKIE), link_to=principal)
@@ -541,14 +563,14 @@ def create_app(
 
     @app.get("/api/repos")
     def api_repos(request: Request):
-        principal = _need_editor(request)
+        principal = _need_editor(request, "tarefas")
         if isinstance(principal, JSONResponse):
             return principal
         return {"repos": panel.list_repos(principal)}
 
     @app.get("/api/board/fields")
     def api_board_fields(request: Request):
-        principal = _need_editor(request)
+        principal = _need_editor(request, "tarefas")
         if isinstance(principal, JSONResponse):
             return principal
         try:
@@ -558,7 +580,7 @@ def create_app(
 
     @app.post("/api/tasks/generate")
     def api_generate(request: Request, body: GenerateIn):
-        principal = _need_editor(request)
+        principal = _need_editor(request, "tarefas")
         if isinstance(principal, JSONResponse):
             return principal
         try:
@@ -568,7 +590,7 @@ def create_app(
 
     @app.post("/api/tasks/{task_id}/draft")
     def api_update_draft(request: Request, task_id: str, body: DraftFieldsIn):
-        principal = _need_editor(request)
+        principal = _need_editor(request, "tarefas")
         if isinstance(principal, JSONResponse):
             return principal
         try:
@@ -580,7 +602,7 @@ def create_app(
 
     @app.post("/api/tasks/{task_id}/confirm")
     def api_confirm(request: Request, task_id: str, body: ConfirmIn):
-        principal = _need_editor(request)
+        principal = _need_editor(request, "tarefas")
         if isinstance(principal, JSONResponse):
             return principal
         try:
@@ -590,7 +612,7 @@ def create_app(
 
     @app.post("/api/tasks/{task_id}/discard")
     def api_discard(request: Request, task_id: str):
-        principal = _need_editor(request)
+        principal = _need_editor(request, "tarefas")
         if isinstance(principal, JSONResponse):
             return principal
         try:
@@ -600,7 +622,7 @@ def create_app(
 
     @app.get("/api/tasks")
     def api_list_tasks(request: Request):
-        principal = _need_editor(request)
+        principal = _need_editor(request, "tarefas")
         if isinstance(principal, JSONResponse):
             return principal
         try:
@@ -610,7 +632,7 @@ def create_app(
 
     @app.get("/api/tasks/{task_id}/detail")
     def api_task_detail(request: Request, task_id: str):
-        principal = _need_editor(request)
+        principal = _need_editor(request, "tarefas")
         if isinstance(principal, JSONResponse):
             return principal
         try:
@@ -624,6 +646,7 @@ def create_app(
         access,
         json_error=_json_error,
         current_principal=_principal,
+        need_principal=_need_principal,
         need_owner=_need_owner,
         open_session_response=_open_session_response,
         client_ip=_client_ip,
@@ -642,20 +665,20 @@ def create_app(
         app,
         notes,
         json_error=_json_error,
-        need_editor_or_owner=_need_editor_or_owner,
+        need_editor_or_owner=_dev_tabs("investigacao", "teia"),
         gh=gh,
     )
     register_obsidian_routes(
         app,
         obsidian_vault,
         json_error=_json_error,
-        need_editor_or_owner=_need_editor_or_owner,
+        need_editor_or_owner=_dev_tabs("teia"),
     )
     register_graph_routes(
         app,
         graphs,
         json_error=_json_error,
-        need_editor_or_owner=_need_editor_or_owner,
+        need_editor_or_owner=_dev_tabs("teia"),
         need_owner=_need_owner,
         audit=_audit,
     )
@@ -663,13 +686,13 @@ def create_app(
         app,
         context_graph,
         json_error=_json_error,
-        need_editor_or_owner=_need_editor_or_owner,
+        need_editor_or_owner=_dev_tabs("teia"),
     )
     register_issue_import_routes(
         app,
         issues,
         json_error=_json_error,
-        need_editor_or_owner=_need_editor_or_owner,
+        need_editor_or_owner=_dev_tabs("investigacao", "teia"),
         need_owner=_need_owner,
         audit=_audit,
         graph_dir=settings.graph_dir,
@@ -678,7 +701,7 @@ def create_app(
         app,
         investigations,
         json_error=_json_error,
-        need_editor_or_owner=_need_editor_or_owner,
+        need_editor_or_owner=_dev_tabs("investigacao"),
         panel=panel,
     )
     register_issue_delete_routes(
@@ -691,7 +714,7 @@ def create_app(
         app,
         ai_settings,
         json_error=_json_error,
-        need_editor_or_owner=_need_editor_or_owner,
+        need_editor_or_owner=_dev_tabs("agentes", "investigacao"),
         need_owner=_need_owner,
         on_change=radar.sync_agent,
     )
@@ -699,7 +722,7 @@ def create_app(
         app,
         radar,
         json_error=_json_error,
-        need_editor_or_owner=_need_editor_or_owner,
+        need_editor_or_owner=_dev_tabs("agentes"),
     )
     register_area_routes(app, need_principal=_need_principal)
     def _agent_config(principal: Principal, agent: dict) -> dict | None:

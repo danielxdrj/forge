@@ -147,7 +147,7 @@
     el: el, api: api, state: state, render: render, showToast: showToast, openModal: openModal,
     pageHeader: pageHeader, cardHead: cardHead, countLabel: countLabel, emptyState: emptyState,
     settingRow: settingRow, soonButton: soonButton, safeLink: safeLink, fmtDateTime: fmtDateTime,
-    metricCard: metricCard, isEditor: isEditor, isOwner: isOwner, routeSector: routeSector,
+    metricCard: metricCard, isEditor: isEditor, isOwner: isOwner, routeSector: routeSector, managesUsers: managesUsers,
     loadWhoami: loadWhoami, afterLogin: afterLogin, loadAll: loadEditorAndTab,
   });
   const TEIA_TYPES = [
@@ -491,7 +491,7 @@
   // Dados de Tarefas (dependem do GitHub e podem demorar) não seguram a aba aberta.
   async function loadEditorAndTab() {
     await Promise.all([
-      isEditor() ? loadEditorData().then(function () { render(); }) : null,
+      isEditor() && hasDevTab("tarefas") ? loadEditorData().then(function () { render(); }) : null,
       loadForTab(),
     ]);
   }
@@ -508,6 +508,11 @@
     }
     if (tab === "config") {
       await setores.loadConfig(route().tab);
+      render();
+      return;
+    }
+    if (tab === "usuarios") {
+      await setores.loadUsers(routeSector());
       render();
       return;
     }
@@ -560,12 +565,24 @@
     return !!state.who && !state.who.developer;
   }
 
+  // Master e admin de Desenvolvimento veem tudo; os demais, só as abas deles.
+  function hasDevTab(tab) {
+    const who = state.who || {};
+    return !!who.developer || (who.sector === "desenvolvimento" && (who.tabs || []).indexOf(tab) >= 0);
+  }
+
+  function managesUsers() {
+    return !!(state.who && state.who.manages_users);
+  }
+
   function navAccess() {
     const who = state.who || {};
     return {
       loggedIn: !!state.who,
       owner: isOwner(),
-      reader: canEditNotes(),
+      // O usuário de Desenvolvimento tem o papel editor, mas vê só as abas dele.
+      reader: !!who.developer,
+      manages: managesUsers(),
       sector: who.sector || "",
       tabs: who.tabs || [],
     };
@@ -1525,7 +1542,9 @@
     await loadInvestRepos();
     await loadInvestConnections();
     await loadInvestList();
-    await loadRadarOverview();
+    if (hasDevTab("agentes")) {
+      await loadRadarOverview();
+    }
     await loadAiSettings();
   }
 
@@ -3174,7 +3193,7 @@
     root.appendChild(pageHeader(
       "Investigação",
       "Descreva um problema, erro ou sintoma; o agente investiga os repositórios em modo somente leitura e sugere próximos passos.",
-      canEditNotes() ? [radarButton()] : null,
+      canEditNotes() && hasDevTab("agentes") ? [radarButton()] : null,
     ));
     root.appendChild(readonlySeal());
     if (!canEditNotes()) {
@@ -4221,7 +4240,7 @@
   const CONFIG_SECTIONS = [
     ["conta", "Conta", "all"],
     ["lembretes", "Lembretes", "all"],
-    ["usuarios", "Usuários e permissões", "master"],
+    ["usuarios", "Usuários e permissões", "manager"],
     ["setores", "Orquestração de setores", "master"],
     ["github", "GitHub", "dev"],
     ["ia", "IA e custos", "master"],
@@ -4230,7 +4249,8 @@
 
   function configSections() {
     return CONFIG_SECTIONS.filter(function (sec) {
-      return sec[2] === "all" || (sec[2] === "dev" && canEditNotes()) || (sec[2] === "master" && isOwner());
+      return sec[2] === "all" || (sec[2] === "dev" && canEditNotes()) || (sec[2] === "master" && isOwner())
+        || (sec[2] === "manager" && managesUsers());
     });
   }
 
@@ -4368,6 +4388,11 @@
     if (tab === "chamados") {
       setPageTitle("Chamados · " + window.ForgeNav.areaLabel(route().area));
       setores.renderChamados(app);
+      return;
+    }
+    if (tab === "usuarios") {
+      setPageTitle("Usuários · " + window.ForgeNav.areaLabel(route().area));
+      setores.renderUsuariosArea(app, routeSector());
       return;
     }
     if (tab === "investigacao") {

@@ -104,11 +104,16 @@ Depois, já logado como master, crie as contas dos setores em **Configurações 
 permissões › Novo usuário** (e-mail, setor e uma senha provisória). No primeiro acesso a pessoa
 é obrigada a trocar a senha. "Redefinir senha" na mesma tela vale para quem esqueceu.
 
-- **Master** (só Desenvolvimento) vê e altera tudo.
-- **Usuário** vê só o próprio setor, sem alterar nada. Todo setor começa só com a aba
-  **Chamados**.
-- As outras abas (Agentes, E-mail, Notas…) são liberadas por setor em **Configurações ›
-  Orquestração de setores**.
+- **Master** (só Desenvolvimento) vê e altera tudo. Só o master cria outro master.
+- **Admin** gerencia pessoas na aba **Usuários** do setor. O de Desenvolvimento trabalha como
+  dev e cria usuário e admin em qualquer setor; o dos outros setores cria só usuário do próprio
+  setor e só libera as áreas que ele mesmo tem.
+- **Usuário** vê só as áreas marcadas para ele, sem gerenciar ninguém. Um dev júnior é um
+  usuário de Desenvolvimento com, por exemplo, Chamados, E-mail, Tarefas e Investigação.
+- Sem áreas marcadas, a pessoa segue o padrão do setor: todo setor começa só com
+  **Chamados**, e o master muda o padrão em **Configurações › Orquestração de setores**.
+- Depois de criada, a conta pode mudar de áreas, nível e setor, ser desativada ou excluída.
+  Excluir não apaga o histórico, e o e-mail não pode ser reaproveitado.
 - A conta do GitHub de cada dev é ligada em **Configurações › GitHub › Conectar**. As issues
   continuam saindo pelo `gh` logado no container (seção acima).
 - Depois de 5 senhas erradas, a conta fica bloqueada por 15 minutos.

@@ -49,6 +49,10 @@
     sector_inactive: "Este setor não está em uso.",
     last_master: "Este é o único master. Promova outra pessoa antes.",
     cannot_change_self: "Você não pode alterar a própria conta aqui.",
+    invalid_tabs: "Escolha só áreas do setor da pessoa.",
+    tabs_beyond_own: "Você só pode liberar as áreas que você mesmo tem.",
+    invalid_level: "Escolha o nível.",
+    not_found: "Usuário não encontrado.",
     not_local: "Esta conta entra pelo GitHub e não tem senha no Forge.",
     invalid_title: "Escreva um título de até 160 caracteres.",
     invalid_description: "A descrição passou de 4000 caracteres.",
@@ -74,7 +78,7 @@
       login: { busy: false, error: "", email: "" },
       gate: { busy: false, error: "" },
       tickets: { bySector: {}, error: "", open: {}, busy: false, filter: "abertos" },
-      users: { items: null, error: "" },
+      users: { items: null, scope: null, sector: "", error: "" },
       access: { data: null, agents: [], error: "" },
       gh: { pending: null, timer: null, error: "" },
       task: { open: {}, detail: {} },
@@ -684,7 +688,7 @@
       var w = who();
       body.appendChild(ui.settingRow("Identidade", w.local ? (w.name || "Conta do Forge") : "Conta do GitHub.", el("span", { class: "mono", text: w.email || w.login || "—" })));
       body.appendChild(ui.settingRow("Setor e nível", "Definidos pelo Desenvolvimento.", el("span", {
-        text: (SECTOR_LABELS[w.sector] || "Sem setor") + " · " + (w.level === "master" ? "Master" : "Usuário"),
+        text: (SECTOR_LABELS[w.sector] || "Sem setor") + " · " + ({ master: "Master", admin: "Admin" }[w.level] || "Usuário"),
       })));
       if (w.local) {
         if (st.gate.editing) {
@@ -701,35 +705,95 @@
       body.appendChild(ui.settingRow("Verificação em duas etapas", "Código de um app autenticador a cada login.", ui.soonButton("Ativar", 2)));
     }
 
-    // --- Configurações: usuários ------------------------------------------------------------
-    async function loadUsers() {
-      var res = await api("/api/users");
+    // --- Usuários: Configurações e a aba Usuários de cada setor ------------------------------
+    // Quem gerencia: master (tudo), admin de Desenvolvimento (usuário e admin de qualquer setor)
+    // e admin de outro setor (só usuário do próprio setor). O servidor decide; a tela só ajuda.
+    var LEVEL_LABELS = { master: "Master", admin: "Admin", usuario: "Usuário" };
+
+    function levelHint(level, sector) {
+      if (level === "master") {
+        return "Master: vê e altera tudo";
+      }
+      if (level === "admin") {
+        return sector === "desenvolvimento"
+          ? "Admin: trabalha como dev e cria usuários de todos os setores"
+          : "Admin: cria e edita os usuários do setor";
+      }
+      return "Usuário: usa só as áreas liberadas";
+    }
+
+    // Master e admin de Desenvolvimento veem todas as áreas; as abas não se aplicam a eles.
+    function seesAll(level, sector) {
+      return level === "master" || (level === "admin" && sector === "desenvolvimento");
+    }
+
+    async function loadUsers(sector) {
+      var key = sector || "";
+      var res = await api("/api/users" + (key ? "?sector=" + encodeURIComponent(key) : ""));
+      st.users.sector = key;
       if (res.ok) {
         st.users.items = res.data.users || [];
+        st.users.scope = res.data.scope || null;
         st.users.error = "";
       } else {
+        st.users.items = [];
         st.users.error = message(res.data.error);
       }
     }
 
     async function userAction(path, body, okText) {
-      var res = await api(path, { method: "POST", body: body });
+      var res = await api(path, { method: "POST", body: body || {} });
       ui.showToast(res.ok ? okText : message(res.data.error));
-      await loadUsers();
+      await loadUsers(st.users.sector);
       ui.render();
       return res.ok;
     }
 
-    function sectorSelect(selected, onlyDev) {
+    function scope() {
+      return st.users.scope || { sectors: [], levels: [], tabs: {}, defaults: {}, tab_ceiling: null };
+    }
+
+    // Abas que quem está logado pode liberar no setor (admin de setor: só as que ele tem).
+    function tabChoices(sector) {
+      var sc = scope();
+      return (sc.tabs[sector] || []).filter(function (tab) {
+        return !sc.tab_ceiling || sc.tab_ceiling.indexOf(tab.id) >= 0;
+      });
+    }
+
+    function tabLabel(sector, id) {
+      var found = (scope().tabs[sector] || []).filter(function (tab) { return tab.id === id; })[0];
+      return found ? found.label : id;
+    }
+
+    function sectorSelect(selected, allowed) {
       var select = el("select", { "aria-label": "Setor" });
-      Object.keys(SECTOR_LABELS).forEach(function (key) {
-        if (onlyDev && key !== "desenvolvimento") {
-          return;
-        }
+      var keys = (allowed && allowed.length ? allowed : Object.keys(SECTOR_LABELS)).slice();
+      if (selected && keys.indexOf(selected) < 0) {
+        keys.push(selected);
+      }
+      keys.forEach(function (key) {
         if (INACTIVE_SECTORS[key] && key !== selected) {
           return;
         }
         var o = el("option", { value: key, text: SECTOR_LABELS[key] + (INACTIVE_SECTORS[key] ? " (fora de uso)" : "") });
+        o.selected = key === selected;
+        select.appendChild(o);
+      });
+      return select;
+    }
+
+    function levelSelect(selected, allowed, sector) {
+      var select = el("select", { "aria-label": "Nível" });
+      var keys = allowed.slice();
+      if (selected && keys.indexOf(selected) < 0) {
+        keys.unshift(selected);
+      }
+      ["master", "admin", "usuario"].forEach(function (key) {
+        if (keys.indexOf(key) < 0) {
+          return;
+        }
+        var o = el("option", { value: key, text: sector === undefined ? LEVEL_LABELS[key] : levelHint(key, sector) });
         o.selected = key === selected;
         select.appendChild(o);
       });
@@ -746,40 +810,106 @@
       return select;
     }
 
-    function openUserModal() {
-      var form = { name: "", email: "", sector: "ti", level: "usuario", job_role: "colaborador", error: "", busy: false };
+    // Caixas das áreas. chosen = null segue o padrão do setor. Devolve { node, value() }.
+    function areasPicker(sector, chosen) {
+      var useDefault = chosen === null || chosen === undefined;
+      var defaults = scope().defaults[sector] || [];
+      var picked = (useDefault ? defaults : chosen).slice();
+      var box = el("div", { class: "areas-pick" });
+      var def = el("input", { type: "checkbox" });
+      def.checked = useDefault;
+      var inputs = [];
+      function paint() {
+        box.replaceChildren();
+        box.appendChild(el("label", { class: "areas-default" }, [def, el("span", { text: "Seguir o padrão do setor" })]));
+        var list = el("div", { class: "areas-list" });
+        inputs = [];
+        tabChoices(sector).forEach(function (tab) {
+          var input = el("input", { type: "checkbox", value: tab.id });
+          input.checked = (def.checked ? defaults : picked).indexOf(tab.id) >= 0;
+          input.disabled = def.checked;
+          input.addEventListener("change", function () {
+            picked = inputs.filter(function (i) { return i.checked; }).map(function (i) { return i.value; });
+          });
+          inputs.push(input);
+          list.appendChild(el("label", { class: "areas-item" }, [input, el("span", { text: tab.label })]));
+        });
+        box.appendChild(list);
+      }
+      def.addEventListener("change", function () {
+        if (!def.checked && picked.length === 0) {
+          picked = defaults.slice();
+        }
+        paint();
+      });
+      paint();
+      return {
+        node: box,
+        value: function () { return def.checked ? null : picked.slice(); },
+      };
+    }
+
+    function areasText(user) {
+      if (seesAll(user.level, user.sector)) {
+        return "Todas";
+      }
+      var names = (user.tabs || []).map(function (id) { return tabLabel(user.sector, id); });
+      return (names.length ? names.join(", ") : "Nenhuma") + (user.custom_tabs ? "" : " (padrão do setor)");
+    }
+
+    function openUserModal(fixedSector) {
+      var sc = scope();
+      var sectors = fixedSector ? [fixedSector] : sc.sectors;
+      var form = {
+        name: "", email: "", sector: fixedSector || sectors[0] || "ti",
+        level: sc.levels.indexOf("usuario") >= 0 ? "usuario" : sc.levels[0], job_role: "colaborador",
+        tabs: null, error: "", busy: false,
+      };
       ui.openModal({
-        title: "Novo usuário",
+        title: "Novo usuário" + (fixedSector ? " · " + (SECTOR_LABELS[fixedSector] || fixedSector) : ""),
         subtitle: "A pessoa entra com a senha provisória e cria a própria no primeiro acesso.",
         build: function (body, close) {
+          var picker = null;
           function paint() {
             body.replaceChildren();
             var name = el("input", { type: "text", maxlength: "120", value: form.name });
-            var email = el("input", { type: "email", value: form.email, placeholder: "setor@ferreiraeborzone.com.br", autocomplete: "off" });
-            var level = el("select");
-            [["usuario", "Usuário: vê só o próprio setor"], ["master", "Master: vê e altera tudo"]].forEach(function (opt) {
-              var o = el("option", { value: opt[0], text: opt[1] });
-              o.selected = form.level === opt[0];
-              level.appendChild(o);
-            });
-            var sector = sectorSelect(form.level === "master" ? "desenvolvimento" : form.sector, form.level === "master");
+            var email = el("input", { type: "email", value: form.email, placeholder: "pessoa@ferreiraeborzone.com.br", autocomplete: "off" });
+            var level = levelSelect(form.level, sc.levels.filter(function (lv) {
+              return lv !== "master" || form.sector === "desenvolvimento";
+            }), form.sector);
+            var sector = sectorSelect(form.sector, sectors);
+            sector.disabled = sectors.length <= 1;
             var role = roleSelect(form.job_role);
             var password = el("input", { type: "password", autocomplete: "new-password", minlength: "8" });
             function keep() {
               form.name = name.value;
               form.email = email.value;
-              form.sector = sector.value;
               form.job_role = role.value;
+              if (picker) {
+                form.tabs = picker.value();
+              }
             }
-            level.addEventListener("change", function () {
+            level.addEventListener("change", function () { keep(); form.level = level.value; paint(); });
+            sector.addEventListener("change", function () {
               keep();
-              form.level = level.value;
+              form.sector = sector.value;
+              form.tabs = null;
+              if (form.level === "master" && form.sector !== "desenvolvimento") {
+                form.level = "usuario";
+              }
               paint();
             });
             body.appendChild(errorLine(form.error) || document.createTextNode(""));
             body.appendChild(el("div", { class: "field-grid" }, [field("Nome", name), field("E-mail", email)]));
-            body.appendChild(el("div", { class: "field-grid" }, [field("Nível", level), field("Setor", sector)]));
+            body.appendChild(el("div", { class: "field-grid" }, [field("Setor", sector), field("Nível", level)]));
             body.appendChild(field("Função", role, "Na Cobrança, só gerente e subgerente abrem chamado."));
+            picker = null;
+            if (seesAll(form.level, form.sector)) {
+              body.appendChild(el("p", { class: "setting-note", text: "Vê todas as áreas de todos os setores." }));
+            } else {
+              picker = areasPicker(form.sector, form.tabs);
+              body.appendChild(field("Áreas", picker.node, "O que a pessoa vê no setor. Dá para mudar depois."));
+            }
             body.appendChild(field("Senha provisória", password, "Pelo menos 8 caracteres. Passe para a pessoa por um canal seguro."));
             body.appendChild(el("div", { class: "actions modal-actions" }, [
               el("button", {
@@ -791,9 +921,14 @@
                   form.busy = true;
                   form.error = "";
                   paint();
-                  var res = await api("/api/users", { method: "POST", body: {
-                    name: form.name, email: form.email, sector: form.sector, level: form.level, job_role: form.job_role, password: secret,
-                  } });
+                  var payload = {
+                    name: form.name, email: form.email, sector: form.sector, level: form.level,
+                    job_role: form.job_role, password: secret,
+                  };
+                  if (!seesAll(form.level, form.sector) && form.tabs !== null) {
+                    payload.tabs = form.tabs;
+                  }
+                  var res = await api("/api/users", { method: "POST", body: payload });
                   form.busy = false;
                   if (!res.ok) {
                     form.error = message(res.data.error);
@@ -802,7 +937,7 @@
                   }
                   close();
                   ui.showToast("Usuário criado.");
-                  await loadUsers();
+                  await loadUsers(st.users.sector);
                   ui.render();
                 },
               }),
@@ -810,6 +945,67 @@
             ]));
           }
           paint();
+        },
+      });
+    }
+
+    function openAreasModal(user) {
+      ui.openModal({
+        title: "Áreas de " + (user.name || user.email || user.login),
+        subtitle: "Vale no próximo clique da pessoa, sem precisar entrar de novo.",
+        build: function (body, close) {
+          var picker = areasPicker(user.sector, user.custom_tabs ? user.tabs : null);
+          var error = el("p", { class: "field-hint field-error", role: "alert" });
+          body.appendChild(field("Áreas em " + (SECTOR_LABELS[user.sector] || user.sector), picker.node));
+          body.appendChild(error);
+          body.appendChild(el("div", { class: "actions modal-actions" }, [
+            el("button", {
+              type: "button", class: "primary", text: "Salvar áreas",
+              onClick: async function () {
+                var res = await api("/api/users/" + encodeURIComponent(user.id) + "/tabs", {
+                  method: "POST", body: { tabs: picker.value() },
+                });
+                if (!res.ok) {
+                  error.textContent = message(res.data.error);
+                  return;
+                }
+                close();
+                ui.showToast("Áreas salvas.");
+                await loadUsers(st.users.sector);
+                ui.render();
+              },
+            }),
+            el("button", { type: "button", class: "quiet", text: "Cancelar", onClick: close }),
+          ]));
+        },
+      });
+    }
+
+    function openRemoveModal(user) {
+      ui.openModal({
+        title: "Excluir usuário",
+        subtitle: (user.name || user.email) + " perde o acesso na hora e sai da lista.",
+        build: function (body, close) {
+          var error = el("p", { class: "field-hint field-error", role: "alert" });
+          body.appendChild(el("p", { text: "O histórico do que a pessoa fez continua guardado, e o e-mail " + (user.email || "") + " não pode ser usado em outra conta." }));
+          body.appendChild(error);
+          body.appendChild(el("div", { class: "actions modal-actions" }, [
+            el("button", {
+              type: "button", class: "danger-solid", text: "Excluir",
+              onClick: async function () {
+                var res = await api("/api/users/" + encodeURIComponent(user.id) + "/remove", { method: "POST", body: {} });
+                if (!res.ok) {
+                  error.textContent = message(res.data.error);
+                  return;
+                }
+                close();
+                ui.showToast("Usuário excluído.");
+                await loadUsers(st.users.sector);
+                ui.render();
+              },
+            }),
+            el("button", { type: "button", class: "quiet", text: "Cancelar", onClick: close }),
+          ]));
         },
       });
     }
@@ -836,7 +1032,7 @@
                 }
                 close();
                 ui.showToast("Senha redefinida.");
-                await loadUsers();
+                await loadUsers(st.users.sector);
                 ui.render();
               },
             }),
@@ -846,69 +1042,84 @@
       });
     }
 
-    function renderUsuarios(body, head) {
-      if (!ui.isOwner()) {
-        body.appendChild(el("p", { class: "muted", text: "Só master gerencia usuários e permissões." }));
-        return;
-      }
-      head.appendChild(el("button", { type: "button", class: "primary sm", text: "Novo usuário", onClick: openUserModal }));
+    // Tabela de usuários. sector vazio = todos os setores que a pessoa gerencia.
+    function usersTable(body, sector) {
       if (st.users.error) {
         body.appendChild(errorLine(st.users.error));
       }
-      if (!st.users.items) {
-        body.appendChild(el("p", { class: "muted", text: "Carregando…" }));
+      if (!st.users.items || st.users.sector !== (sector || "")) {
+        body.appendChild(el("p", { class: "muted", text: st.users.error ? "" : "Carregando…" }));
+        return;
+      }
+      var sc = scope();
+      if (!st.users.items.length) {
+        body.appendChild(el("p", { class: "muted", text: "Nenhum usuário neste setor ainda." }));
         return;
       }
       var table = el("table", { class: "users-table" });
       table.appendChild(el("thead", null, [el("tr", null, [
         el("th", { text: "Pessoa" }), el("th", { text: "Setor" }), el("th", { text: "Função" }), el("th", { text: "Nível" }),
-        el("th", { text: "Situação" }), el("th", { text: "", "aria-label": "Ações" }),
+        el("th", { text: "Áreas" }), el("th", { text: "Situação" }), el("th", { text: "", "aria-label": "Ações" }),
       ])]));
       var tbody = el("tbody");
       st.users.items.forEach(function (user) {
         var me = user.id === who().identity;
-        var master = user.level === "master";
+        var editable = user.can_edit && !me;
         var path = "/api/users/" + encodeURIComponent(user.id);
-        var sector = sectorSelect(user.sector, master);
-        sector.disabled = master;
-        sector.addEventListener("change", function () {
-          userAction(path + "/state", { sector: sector.value }, "Setor alterado. A pessoa precisa entrar de novo.");
-        });
-        var role = roleSelect(user.job_role);
-        role.addEventListener("change", function () {
-          userAction(path + "/state", { job_role: role.value }, "Função alterada. A pessoa precisa entrar de novo.");
-        });
-        var level = el("select", { "aria-label": "Nível" });
-        [["usuario", "Usuário"], ["master", "Master"]].forEach(function (opt) {
-          var o = el("option", { value: opt[0], text: opt[1] });
-          o.selected = user.level === opt[0];
-          level.appendChild(o);
-        });
-        level.disabled = me || (!master && user.sector !== "desenvolvimento");
-        level.title = level.disabled && !me ? "Só quem é de Desenvolvimento pode ser master" : "";
-        level.addEventListener("change", function () {
-          userAction(path + "/level", { level: level.value }, "Nível alterado.");
-        });
+        var sectorCell;
+        var roleCell;
+        var levelCell;
+        if (editable) {
+          var sectorSel = sectorSelect(user.sector, sc.sectors);
+          sectorSel.disabled = user.level === "master" || sc.sectors.length <= 1;
+          sectorSel.title = user.level === "master" ? "Master é sempre de Desenvolvimento" : "";
+          sectorSel.addEventListener("change", function () {
+            userAction(path + "/state", { sector: sectorSel.value }, "Setor alterado. As áreas voltaram ao padrão do setor novo.");
+          });
+          sectorCell = sectorSel;
+          var roleSel = roleSelect(user.job_role);
+          roleSel.addEventListener("change", function () {
+            userAction(path + "/state", { job_role: roleSel.value }, "Função alterada. A pessoa precisa entrar de novo.");
+          });
+          roleCell = roleSel;
+          var levelSel = levelSelect(user.level, sc.levels.filter(function (lv) {
+            return lv !== "master" || user.sector === "desenvolvimento";
+          }));
+          levelSel.addEventListener("change", function () {
+            userAction(path + "/level", { level: levelSel.value }, "Nível alterado.");
+          });
+          levelCell = levelSel;
+        } else {
+          sectorCell = el("span", { text: SECTOR_LABELS[user.sector] || user.sector || "—" });
+          roleCell = el("span", { text: (JOB_ROLES.filter(function (r) { return r[0] === user.job_role; })[0] || ["", "—"])[1] });
+          levelCell = el("span", { text: LEVEL_LABELS[user.level] || user.level });
+        }
+        var areas = [el("span", { class: "user-areas", text: areasText(user) })];
+        if (editable && !seesAll(user.level, user.sector)) {
+          areas.push(el("button", { type: "button", class: "quiet sm", text: "Editar", onClick: function () { openAreasModal(user); } }));
+        }
         var actions = [];
-        if (user.local) {
+        if (user.can_edit && user.local) {
           actions.push(el("button", { type: "button", class: "quiet sm", text: "Redefinir senha", onClick: function () { openResetModal(user); } }));
         }
-        if (!me) {
+        if (editable) {
           actions.push(el("button", {
-            type: "button", class: "quiet sm" + (user.active ? " danger" : ""), text: user.active ? "Desativar" : "Reativar",
+            type: "button", class: "quiet sm", text: user.active ? "Desativar" : "Reativar",
             onClick: function () {
               userAction(path + "/state", { active: !user.active }, user.active ? "Conta desativada." : "Conta reativada.");
             },
           }));
+          actions.push(el("button", { type: "button", class: "quiet sm danger", text: "Excluir", onClick: function () { openRemoveModal(user); } }));
         }
         tbody.appendChild(el("tr", { class: user.active ? "" : "row-off" }, [
           el("td", { "data-label": "Pessoa" }, [
-            el("span", { class: "cell-strong", text: user.name || user.login }),
+            el("span", { class: "cell-strong", text: (user.name || user.login) + (me ? " (você)" : "") }),
             el("span", { class: "user-sub", text: user.local ? user.email : "GitHub · " + user.login }),
           ]),
-          el("td", { "data-label": "Setor" }, [sector]),
-          el("td", { "data-label": "Função" }, [role]),
-          el("td", { "data-label": "Nível" }, [level]),
+          el("td", { "data-label": "Setor" }, [sectorCell]),
+          el("td", { "data-label": "Função" }, [roleCell]),
+          el("td", { "data-label": "Nível" }, [levelCell]),
+          el("td", { "data-label": "Áreas", class: "cell-areas" }, areas),
           el("td", { "data-label": "Situação" }, [el("span", {
             class: "status " + (user.active ? (user.must_change ? "status-warn" : "status-ok") : "status-muted"),
             text: user.active ? (user.must_change ? "Senha provisória" : "Ativa") : "Desativada",
@@ -918,7 +1129,32 @@
       });
       table.appendChild(tbody);
       body.appendChild(el("div", { class: "table-wrap" }, [table]));
-      body.appendChild(el("p", { class: "setting-note", text: "Usuário vê só os Chamados do próprio setor, sem alterar nada. As outras abas são liberadas em Orquestração de setores. Master é sempre de Desenvolvimento." }));
+    }
+
+    var USERS_NOTE = "Master vê e altera tudo e é sempre de Desenvolvimento. Admin de Desenvolvimento trabalha como dev e cria usuário e admin em qualquer setor; admin dos outros setores cria só usuário do próprio setor. Usuário vê só as áreas marcadas para ele.";
+
+    function renderUsuarios(body, head) {
+      if (!ui.managesUsers()) {
+        body.appendChild(el("p", { class: "muted", text: "Só master e admin gerenciam usuários." }));
+        return;
+      }
+      head.appendChild(el("button", { type: "button", class: "primary sm", text: "Novo usuário", onClick: function () { openUserModal(""); } }));
+      usersTable(body, "");
+      body.appendChild(el("p", { class: "setting-note", text: USERS_NOTE }));
+    }
+
+    // Aba Usuários de um setor: as pessoas daquele setor e "Novo usuário" já com o setor marcado.
+    function renderUsuariosArea(root, sector) {
+      var label = SECTOR_LABELS[sector] || sector;
+      root.appendChild(ui.pageHeader(
+        "Usuários · " + label,
+        "Quem entra no Forge pelo setor " + label + ", o nível e as áreas de cada pessoa.",
+        [el("button", { type: "button", class: "primary", text: "Novo usuário", onClick: function () { openUserModal(sector); } })],
+      ));
+      var card = el("section", { class: "card" });
+      usersTable(card, sector);
+      root.appendChild(card);
+      root.appendChild(el("p", { class: "setting-note", text: USERS_NOTE }));
     }
 
     // --- Configurações: orquestração de setores ----------------------------------------------
@@ -1069,8 +1305,8 @@
     }
 
     async function loadConfig(tab) {
-      if (tab === "usuarios" && ui.isOwner()) {
-        await loadUsers();
+      if (tab === "usuarios" && ui.managesUsers()) {
+        await loadUsers("");
       } else if (tab === "setores" && ui.isOwner()) {
         await loadAccess();
       }
@@ -1148,6 +1384,8 @@
       loadChamados: loadChamados,
       renderConta: renderConta,
       renderUsuarios: renderUsuarios,
+      renderUsuariosArea: renderUsuariosArea,
+      loadUsers: loadUsers,
       renderSetores: renderSetores,
       renderGithub: renderGithub,
       loadConfig: loadConfig,
@@ -1158,6 +1396,7 @@
         stopGhPoll();
         st.tickets.bySector = {};
         st.users.items = null;
+        st.users.scope = null;
         st.access.data = null;
         st.task.detail = {};
         st.task.open = {};

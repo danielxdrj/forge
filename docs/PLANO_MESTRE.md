@@ -173,7 +173,7 @@ a mesma fonte.
 | --- | --- | --- | --- |
 | Conta | Nome, e-mail, troca de senha, 2FA, sessões ativas com "encerrar" | todos | troca de senha funciona; 2FA e sessões na Fase 2 |
 | Lembretes | O que avisar e por onde (no sistema ou por e-mail) | todos | Fase 5 |
-| Usuários e permissões | Criar conta, nível, setor, desativar, redefinir senha | master | funciona; convite por e-mail na Fase 2 |
+| Usuários e permissões | Criar conta, nível, setor, áreas, desativar, excluir, redefinir senha. Também é a aba Usuários de cada setor | master e admin | funciona; convite por e-mail na Fase 2 |
 | Orquestração de setores | Ligar e pausar as automações de cada setor; liberar ou retirar abas | master | funciona |
 | GitHub | Conta GitHub conectada e botão Conectar | Desenvolvimento | funciona (vínculo); autoria por dev depende da D-13 |
 | IA e custos | Modelo padrão por uso, tetos de custo, consumo do mês | master | Fase 1 |
@@ -398,6 +398,10 @@ abaixo. O restante da fase continua pendente e **continua obrigatório antes da 
 - [x] Nível (master ou usuário) e setor por pessoa (migration `0024`), com a tela de Usuários e
   as checagens no servidor (`sectors/access.py`). Os papéis `owner`/`editor`/`approver`
   continuam por baixo (ADR-018, D4).
+- [x] Nível admin (master -> admin -> usuário), áreas por pessoa, exclusão de conta e a aba
+  Usuários em cada setor (migration `0028`, ADR-018 D4.1), em 18/12/2026. Desenvolvimento cria
+  usuário e admin em qualquer setor; admin de outro setor cria só usuário do próprio setor; só o
+  master cria master.
 - [x] O GitHub saiu da tela de entrada e virou "Conectar" em Configurações › GitHub, só para
   Desenvolvimento.
 - [ ] Desligar de vez a entrada direta pelo GitHub (D-02). A rota antiga ainda aceita qualquer

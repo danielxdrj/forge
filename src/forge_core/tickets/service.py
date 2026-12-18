@@ -142,8 +142,9 @@ class TicketService:
     def _can_handle(self, viewer: Viewer, target: str) -> bool:
         if viewer.master:
             return True
-        if target == "desenvolvimento":
-            return viewer.developer
+        # Quem é do setor de destino trata o chamado (inclui o usuário de Desenvolvimento).
+        if target == "desenvolvimento" and viewer.developer:
+            return True
         return viewer.sector == target
 
     def board(self, viewer: Viewer, sector: str | None = None) -> dict:

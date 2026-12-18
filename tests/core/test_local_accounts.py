@@ -489,3 +489,168 @@ def test_cobranca_opens_only_with_manager_and_juridico_is_out(tmp_path):
     assert "juridico" not in targets and "cobranca" in targets
     overview = master.get("/api/sectors/access", headers=HOST).json()
     assert "juridico" not in [s["id"] for s in overview["sectors"]]
+
+
+# --- Níveis master -> admin -> usuário e áreas por pessoa (18/12/2026) -------------------------
+
+JUNIOR_TABS = ["chamados", "email", "tarefas", "investigacao"]
+
+
+def _users(client, sector=""):
+    res = client.get("/api/users" + (f"?sector={sector}" if sector else ""), headers=HOST)
+    assert res.status_code == 200, res.text
+    return {u["email"]: u for u in res.json()["users"]}, res.json()["scope"]
+
+
+def test_dev_junior_uses_only_her_tabs(tmp_path):
+    world = World(tmp_path)
+    ident = world.add("junior@forge.test", "desenvolvimento")
+    master, csrf = world.login(MASTER)
+    saved = _post(master, csrf, f"/api/users/{ident}/tabs", {"tabs": ["tarefas", "investigacao", "email", "chamados"]})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["tabs"] == ["tarefas", "investigacao", "chamados", "email"]  # ordem do catálogo
+    assert saved.json()["custom_tabs"] is True
+    junior, jcsrf = world.login("junior@forge.test")
+    who = junior.get("/api/auth/whoami", headers=HOST).json()
+    assert who["level"] == "usuario" and who["developer"] is False and who["manages_users"] is False
+    assert sorted(who["tabs"]) == sorted(JUNIOR_TABS)
+    for url in ("/api/tasks", "/api/repos", "/api/investigations", "/api/connections", "/api/tickets"):
+        assert junior.get(url, headers=HOST).status_code == 200, url
+    for url in ("/api/graphs", "/api/context-graph", "/api/agents", "/api/radar", "/api/users", "/api/sectors/access"):
+        assert junior.get(url, headers=HOST).status_code == 403, url
+    # Ganhou a Teia: vale no próximo pedido, sem sair.
+    more = _post(master, csrf, f"/api/users/{ident}/tabs", {"tabs": [*JUNIOR_TABS, "teia"]})
+    assert more.status_code == 200, more.text
+    assert junior.get("/api/graphs", headers=HOST).status_code == 200
+    # Fila de chamados do Desenvolvimento também é dela.
+    ti = world.add("ti@forge.test", "ti")
+    tclient, tcsrf = world.login("ti@forge.test")
+    sent = _post(tclient, tcsrf, "/api/tickets", {"title": "Forge lento", "target": "desenvolvimento", "system": "forge"})
+    assert sent.status_code == 200, sent.text
+    moved = _post(junior, jcsrf, f"/api/tickets/{sent.json()['id']}/status", {"status": "em_andamento"})
+    assert moved.status_code == 200, moved.text
+    assert ti
+
+
+def test_sector_admin_creates_only_usuarios_of_own_sector(tmp_path):
+    world = World(tmp_path)
+    world.add("chefe.ti@forge.test", "ti", level="admin")
+    world.add("cob@forge.test", "cobranca")
+    admin, csrf = world.login("chefe.ti@forge.test")
+    who = admin.get("/api/auth/whoami", headers=HOST).json()
+    assert who["level"] == "admin" and who["manages_users"] is True and who["developer"] is False
+    made = _post(admin, csrf, "/api/users", {"email": "novo.ti@forge.test", "sector": "ti", "password": _pw()})
+    assert made.status_code == 200, made.text
+    for payload in (
+        {"email": "x@forge.test", "sector": "cobranca", "password": _pw()},
+        {"email": "y@forge.test", "sector": "ti", "level": "admin", "password": _pw()},
+        {"email": "z@forge.test", "sector": "desenvolvimento", "level": "master", "password": _pw()},
+    ):
+        assert _post(admin, csrf, "/api/users", payload).status_code == 403, payload
+    users, scope = _users(admin)
+    assert set(users) == {"chefe.ti@forge.test", "novo.ti@forge.test"}
+    assert scope["sectors"] == ["ti"] and scope["levels"] == ["usuario"] and scope["tab_ceiling"] == ["chamados"]
+    assert users["chefe.ti@forge.test"]["can_edit"] is False and users["novo.ti@forge.test"]["can_edit"] is True
+    assert admin.get("/api/users?sector=cobranca", headers=HOST).status_code == 403
+    novo = made.json()["id"]
+    # Não promove nem mexe em outro setor.
+    assert _post(admin, csrf, f"/api/users/{novo}/level", {"level": "admin"}).status_code == 403
+    assert _post(admin, csrf, f"/api/users/{novo}/state", {"sector": "cobranca"}).status_code == 403
+    # Só libera para os outros as abas que ele mesmo tem.
+    beyond = _post(admin, csrf, f"/api/users/{novo}/tabs", {"tabs": ["chamados", "agentes"]})
+    assert beyond.status_code == 403 and beyond.json()["error"] == "tabs_beyond_own"
+    master, mcsrf = world.login(MASTER)
+    chefe = _users(master)[0]["chefe.ti@forge.test"]["id"]
+    assert _post(master, mcsrf, f"/api/users/{chefe}/tabs", {"tabs": ["chamados", "agentes"]}).status_code == 200
+    assert _post(admin, csrf, f"/api/users/{novo}/tabs", {"tabs": ["chamados", "agentes"]}).status_code == 200
+    assert _post(admin, csrf, f"/api/users/{novo}/password", {"password": _pw()}).status_code == 200
+    # Admin de setor não mexe em ninguém de fora nem no master.
+    cob = _users(master)[0]["cob@forge.test"]["id"]
+    me = master.get("/api/auth/whoami", headers=HOST).json()["identity"]
+    for target in (cob, me):
+        assert _post(admin, csrf, f"/api/users/{target}/password", {"password": _pw()}).status_code == 403
+        assert _post(admin, csrf, f"/api/users/{target}/remove").status_code == 403
+
+
+def test_dev_admin_works_as_dev_and_creates_admins_but_not_master(tmp_path):
+    world = World(tmp_path)
+    world.add("lider@forge.test", "desenvolvimento", level="admin")
+    admin, csrf = world.login("lider@forge.test")
+    who = admin.get("/api/auth/whoami", headers=HOST).json()
+    assert who["developer"] is True and who["manages_users"] is True and "editor" in who["roles"]
+    for url in ("/api/tasks", "/api/graphs", "/api/agents", "/api/tickets?sector=desenvolvimento"):
+        assert admin.get(url, headers=HOST).status_code == 200, url
+    _users_now, scope = _users(admin)
+    assert scope["levels"] == ["admin", "usuario"] and "cobranca" in scope["sectors"]
+    cob_admin = _post(admin, csrf, "/api/users", {
+        "email": "chefe.cob@forge.test", "sector": "cobranca", "level": "admin", "password": _pw(),
+    })
+    assert cob_admin.status_code == 200, cob_admin.text
+    assert cob_admin.json()["level"] == "admin"
+    junior = _post(admin, csrf, "/api/users", {
+        "email": "jr@forge.test", "sector": "desenvolvimento", "password": _pw(), "tabs": JUNIOR_TABS,
+    })
+    assert junior.status_code == 200, junior.text
+    assert sorted(junior.json()["tabs"]) == sorted(JUNIOR_TABS)
+    master_try = _post(admin, csrf, "/api/users", {
+        "email": "m@forge.test", "sector": "desenvolvimento", "level": "master", "password": _pw(),
+    })
+    assert master_try.status_code == 403
+    assert _post(admin, csrf, f"/api/users/{junior.json()['id']}/level", {"level": "master"}).status_code == 403
+    master_id = _users(admin)[0][MASTER]["id"]
+    assert _users(admin)[0][MASTER]["can_edit"] is False
+    assert _post(admin, csrf, f"/api/users/{master_id}/password", {"password": _pw()}).status_code == 403
+    assert _post(admin, csrf, f"/api/users/{master_id}/level", {"level": "usuario"}).status_code == 403
+    # Conexões e configurações globais seguem só do master.
+    assert admin.get("/api/sectors/access", headers=HOST).status_code == 403
+
+
+def test_edit_user_after_creation_and_remove(tmp_path):
+    world = World(tmp_path)
+    ident = world.add("pessoa@forge.test", "ti")
+    master, csrf = world.login(MASTER)
+    assert _post(master, csrf, f"/api/users/{ident}/tabs", {"tabs": ["chamados", "agentes"]}).status_code == 200
+    bad = _post(master, csrf, f"/api/users/{ident}/tabs", {"tabs": ["tarefas"]})
+    assert bad.status_code == 400 and bad.json()["error"] == "invalid_tabs"
+    # Trocar de setor volta as abas para o padrão do setor novo.
+    moved = _post(master, csrf, f"/api/users/{ident}/state", {"sector": "cobranca"})
+    assert moved.status_code == 200 and moved.json()["sector"] == "cobranca"
+    assert moved.json()["tabs"] == ["chamados"] and moved.json()["custom_tabs"] is False
+    up = _post(master, csrf, f"/api/users/{ident}/level", {"level": "admin"})
+    assert up.status_code == 200 and up.json()["level"] == "admin"
+    person, _ = world.login("pessoa@forge.test")
+    assert person.get("/api/auth/whoami", headers=HOST).json()["manages_users"] is True
+    # Indo para Desenvolvimento como usuário, ganha o papel editor; voltando, perde.
+    down = _post(master, csrf, f"/api/users/{ident}/level", {"level": "usuario"})
+    assert down.status_code == 200
+    assert person.get("/api/auth/whoami", headers=HOST).status_code == 401  # rebaixar derruba a sessão
+    to_dev = _post(master, csrf, f"/api/users/{ident}/state", {"sector": "desenvolvimento"})
+    assert to_dev.status_code == 200
+    assert world.accounts._store.has_role(ident, "editor")
+    back = _post(master, csrf, f"/api/users/{ident}/state", {"sector": "ti"})
+    assert back.status_code == 200 and not world.accounts._store.has_role(ident, "editor")
+    # Excluir: some da lista, não entra mais e o e-mail continua reservado.
+    me = master.get("/api/auth/whoami", headers=HOST).json()["identity"]
+    assert _post(master, csrf, f"/api/users/{me}/remove").status_code == 409
+    assert _post(master, csrf, f"/api/users/{ident}/remove").status_code == 200
+    assert "pessoa@forge.test" not in _users(master)[0]
+    assert world.try_login("pessoa@forge.test", world.passwords["pessoa@forge.test"])[1].status_code == 401
+    assert _post(master, csrf, f"/api/users/{ident}/remove").status_code == 404
+    again = _post(master, csrf, "/api/users", {"email": "pessoa@forge.test", "sector": "ti", "password": _pw()})
+    assert again.status_code == 409
+
+
+def test_legacy_editor_without_level_stays_full_developer(tmp_path):
+    world = World(tmp_path)
+    ident = world.add("antigo@forge.test", "desenvolvimento")
+    # Conta anterior à migration 0028: papel editor e nível vazio.
+    with world.repo.transaction() as tx:
+        tx.execute(
+            "INSERT INTO account_states (identity_id, sector, active, set_by, set_at, job_role) "
+            "VALUES (?, 'desenvolvimento', 1, 'teste', '2026-12-01T00:00:00+00:00', '')",
+            (ident,),
+        )
+    assert world.accounts._store.has_role(ident, "editor")
+    assert world.accounts.level_of(ident) == "admin"
+    client, _ = world.login("antigo@forge.test")
+    assert client.get("/api/auth/whoami", headers=HOST).json()["developer"] is True

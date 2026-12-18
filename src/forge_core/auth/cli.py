@@ -138,7 +138,7 @@ def run(argv: list[str], env: Mapping[str, str] | None = None, transport: Transp
     u.add_argument("--email", required=True)
     u.add_argument("--name", default="")
     u.add_argument("--sector", default="desenvolvimento", choices=("desenvolvimento", "ti", "financeiro", "cobranca"))
-    u.add_argument("--level", default="master", choices=("master", "usuario"))
+    u.add_argument("--level", default="master", choices=("master", "admin", "usuario"))
     args = parser.parse_args(argv)
 
     try:

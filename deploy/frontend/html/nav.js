@@ -28,12 +28,16 @@
       ["path", { d: "M9.5 4.8v6.4" }],
     ],
     monitor: [["rect", { x: 2, y: 3, width: 12, height: 8, rx: 1.5 }], ["path", { d: "M6 13.5h4M8 11v2.5" }]],
+    users: [
+      ["circle", { cx: 6, cy: 5.5, r: 2.2 }], ["path", { d: "M2 13.5a4 4 0 018 0" }],
+      ["path", { d: "M10.5 3.6a2.2 2.2 0 010 3.8M12 13.5a4 4 0 00-1.6-3.2" }],
+    ],
   };
   var SVG_NS = "http://www.w3.org/2000/svg";
 
-  // access: "all" (logado), "reader" (editor ou owner), "owner".
-  // Quem é de Desenvolvimento (editor ou owner) vê todas as áreas. Usuário de setor vê só a
-  // própria área, e nela só as abas liberadas pelo master (who.tabs).
+  // access: "all" (logado), "reader" (master ou admin de Desenvolvimento), "owner" e "manager"
+  // (quem gerencia pessoas). Master e admin de Desenvolvimento veem todas as áreas. Os demais
+  // (inclusive o usuário de Desenvolvimento) veem só a própria área, e nela só as abas deles (who.tabs).
   var AREAS = [
     {
       id: "dev", sector: "desenvolvimento", label: "Desenvolvimento",
@@ -46,6 +50,7 @@
         { tab: "chamados", label: "Chamados", icon: "ticket", access: "reader" },
         { tab: "email", label: "E-mail", icon: "mail", access: "reader", soon: true },
         { tab: "notas", label: "Notas", icon: "note", access: "reader", soon: true },
+        { tab: "usuarios", label: "Usuários", icon: "users", access: "manager" },
       ],
     },
     {
@@ -55,6 +60,7 @@
         { tab: "agentes", label: "Agentes", icon: "bot", access: "reader" },
         { tab: "email", label: "E-mail", icon: "mail", access: "reader", soon: true },
         { tab: "notas", label: "Notas", icon: "note", access: "reader", soon: true },
+        { tab: "usuarios", label: "Usuários", icon: "users", access: "manager" },
       ],
     },
     {
@@ -66,6 +72,7 @@
         { tab: "relatorios", label: "Relatórios", icon: "chart", access: "reader", soon: true },
         { tab: "email", label: "E-mail", icon: "mail", access: "reader", soon: true },
         { tab: "notas", label: "Notas", icon: "note", access: "reader", soon: true },
+        { tab: "usuarios", label: "Usuários", icon: "users", access: "manager" },
       ],
     },
     // Jurídico fica fora da navegação enquanto não estiver em uso (decisão de 12/12/2026).
@@ -76,6 +83,7 @@
         { tab: "agentes", label: "Agentes", icon: "bot", access: "reader" },
         { tab: "email", label: "E-mail", icon: "mail", access: "reader", soon: true },
         { tab: "notas", label: "Notas", icon: "note", access: "reader", soon: true },
+        { tab: "usuarios", label: "Usuários", icon: "users", access: "manager" },
       ],
     },
   ];
@@ -137,6 +145,10 @@
   function allowed(item, access, area) {
     if (!access.loggedIn) {
       return false;
+    }
+    if (item.access === "manager") {
+      // Usuários: admin de setor só na própria área; master e admin de Desenvolvimento em todas.
+      return !!access.manages && !!area && (!!access.reader || area.sector === access.sector);
     }
     if (!access.reader) {
       // Usuário de setor: só a própria área e as abas liberadas.
