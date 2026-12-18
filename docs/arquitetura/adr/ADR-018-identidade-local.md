@@ -37,6 +37,21 @@ abrir chamados e acompanhar as automações.
     conexão nem configuração.
   O CHECK de `role_grants` não muda. O que cada setor enxerga é decidido no servidor
   (`sectors/access.py`), nunca só na tela.
+- **D4.1 Nível admin e áreas por pessoa (18/12/2026, migration `0028`).** A ordem passa a ser
+  master -> admin -> usuário, gravada em `account_states.level` (append-only como o resto):
+  - **admin de Desenvolvimento** trabalha como dev (papel `editor`, vê todos os setores) e cria
+    ou edita usuário e admin em qualquer setor. Não cria master nem mexe em master.
+  - **admin de outro setor** cria e edita só usuário do próprio setor, e só libera para os outros
+    as abas que ele mesmo tem.
+  - **usuário** de Desenvolvimento (ex.: dev júnior) recebe o papel `editor`, porque os serviços
+    de Tarefas e Investigação o exigem, mas a API libera só as rotas das abas dele
+    (`web/app.py`, `_tab_denied`). Os demais usuários continuam sem papel.
+  - Cada pessoa pode ter as próprias abas (`account_states.tabs`); sem escolha, vale o padrão do
+    setor da orquestração. Trocar de setor volta ao padrão do setor novo.
+  - Excluir é uma linha com `removed = 1`: a conta fica inativa, perde os papéis, sai das listas
+    e o e-mail continua reservado. Nada é apagado.
+  - Conta anterior à `0028` com o papel `editor` e sem nível conta como admin de Desenvolvimento,
+    para não perder acesso.
 - **D5. Sem conta pronta.** Não há usuário nem senha padrão. O primeiro master nasce pela CLI
   dentro do container (`python -m forge_core.auth.cli user-create`), com a senha digitada na
   hora (`getpass`). Quem tem o terminal do container já controla a instalação, a mesma premissa

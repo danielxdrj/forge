@@ -303,9 +303,14 @@ TABS: tuple[AreaTab, ...] = (
 )
 
 
-# Abas que um usuário de setor pode ter (orquestração de setores). Desenvolvimento não entra:
-# quem é master vê tudo. "chamados" e "agentes" existem de verdade; o resto está em TABS.
+# Abas que um usuário de setor pode ter (orquestração de setores e áreas por pessoa). Em
+# Desenvolvimento, master e admin veem tudo; o usuário (ex.: dev júnior) vê só as abas dele.
 SECTOR_TABS: dict[str, tuple[tuple[str, str], ...]] = {
+    # Conexões fica de fora: é só do master.
+    "desenvolvimento": (
+        ("tarefas", "Tarefas"), ("investigacao", "Investigação"), ("teia", "Teia de contexto"),
+        ("agentes", "Agentes"), ("chamados", "Chamados"), ("email", "E-mail"), ("notas", "Notas"),
+    ),
     "ti": (("chamados", "Chamados"), ("agentes", "Agentes"), ("email", "E-mail"), ("notas", "Notas")),
     "juridico": (
         ("chamados", "Chamados"), ("agentes", "Agentes"), ("pecas", "Peças"), ("prazos", "Prazos"),
@@ -317,6 +322,10 @@ SECTOR_TABS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "cobranca": (("chamados", "Chamados"), ("agentes", "Agentes"), ("email", "E-mail"), ("notas", "Notas")),
 }
+
+
+# Abas liberadas para um setor enquanto o master não decidir outra coisa (12/12/2026).
+DEFAULT_TABS: frozenset[str] = frozenset({"chamados"})
 
 
 def is_active(sector: str) -> bool:
